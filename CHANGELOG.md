@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.0.3] - 2026-11-27
+## [0.0.3] - 2026-11-29
 
 ### Changed
 
@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - All 116 live tests passed on each of Fleet Community 4.94.1, 4.95.0, and 4.96.0.
   The smoke suite also passed on the Fleet 4.87.0 baseline.
+- Public timestamps continue to use `chrono`. This release accepts its
+  [unmaintained-crate advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543).
 
 ## [0.0.2] - 2026-10-30
 

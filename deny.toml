@@ -2,7 +2,9 @@
 all-features = true
 
 [advisories]
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "Retain chrono's public timestamp types for 0.0.3. Revisit this maintenance advisory before the next release." },
+]
 
 [licenses]
 allow = [
