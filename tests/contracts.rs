@@ -516,21 +516,39 @@ fn user_flags_distinguish_absence_and_false_with_compact_fleet_roles() {
     assert!(!serde_json::from_value::<User>(body).unwrap().enabled());
 }
 
-fn configuration_examples() -> (&'static str, &'static str) {
-    let (_, section) = include_str!("../docs/fleet-rest-api-main.md")
-        .split_once("### Get configuration\n")
-        .unwrap();
-    let (section, _) = section.split_once("### Update configuration\n").unwrap();
+const SPEC: &str = include_str!("../docs/fleet-rest-api-main.md");
+
+fn configuration_examples(spec: &str) -> (&str, &str) {
+    let (_, section) = spec.split_once("### Get configuration").unwrap();
+    let (section, _) = section.split_once("### Update configuration").unwrap();
     let mut examples = section
-        .split("```json\n")
+        .split("```json")
         .skip(1)
-        .map(|block| block.split_once("\n```").unwrap().0);
+        .map(|block| block.split_once("```").unwrap().0.trim());
     (examples.next().unwrap(), examples.next().unwrap())
 }
 
 #[test]
+fn configuration_examples_support_both_checkout_line_endings() {
+    for ending in ["\n", "\r\n"] {
+        let source = [
+            "### Get configuration",
+            "```json",
+            "{}",
+            "```",
+            "```json",
+            r#"{"logging":{}}"#,
+            "```",
+            "### Update configuration",
+        ]
+        .join(ending);
+        assert_eq!(configuration_examples(&source), ("{}", r#"{"logging":{}}"#));
+    }
+}
+
+#[test]
 fn documented_logging_destinations_decode_in_the_full_configuration() {
-    let (example, alternative) = configuration_examples();
+    let (example, alternative) = configuration_examples(SPEC);
     // Parse the original bytes first. A Value would silently collapse duplicate keys.
     let response: GetConfigResponse = serde_json::from_str(example).unwrap();
     let log = response.logging().unwrap();
@@ -549,7 +567,7 @@ fn documented_logging_destinations_decode_in_the_full_configuration() {
 
 #[test]
 fn conflicting_logging_settings_are_rejected() {
-    let (example, alternative) = configuration_examples();
+    let (example, alternative) = configuration_examples(SPEC);
     let conflict = format!(
         "{},{}",
         example.trim_end_matches('}'),

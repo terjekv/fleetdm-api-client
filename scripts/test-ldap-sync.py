@@ -101,7 +101,8 @@ memberUid: fixture
         addr = sock.getsockname()
     url = f"ldaps://127.0.0.1:{addr[1]}"
     tls = ssl.create_default_context(cafile=str(cert))
-    with subprocess.Popen([slapd, "-d", "0", "-f", config, "-h", url]) as server:
+    # Keep slapd in the foreground and report essential diagnostics only.
+    with subprocess.Popen([slapd, "-d", "32768", "-f", config, "-h", url]) as server:
         try:
             for _ in range(100):
                 if server.poll() is not None:
@@ -132,11 +133,12 @@ memberUid: fixture
                     TEST_LDAPS_CERT=str(cert),
                     TEST_LDAPS_PASSWORD=password,
                 ),
-                check=True,
+                check=False,
                 text=True,
                 stdout=subprocess.PIPE,
             )
-            print(summary.stdout, end="")
+            print(summary.stdout, end="", flush=True)
+            summary.check_returncode()
             if "1 passed" not in summary.stdout:
                 raise SystemExit("The LDAPS test did not run")
         finally:
@@ -144,5 +146,8 @@ memberUid: fixture
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="fleet-ldaps-") as tmp:
+    # Ubuntu confines slapd to specific paths. Its AppArmor profile permits
+    # private test databases in /var/tmp, but excludes the usual /tmp.
+    parent = "/var/tmp" if Path("/etc/apparmor.d/usr.sbin.slapd").exists() else None
+    with tempfile.TemporaryDirectory(prefix="fleet-ldaps-", dir=parent) as tmp:
         run(Path(tmp))
