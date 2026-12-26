@@ -38,7 +38,7 @@ async fn list_users_with_query_filter() -> Result<()> {
         .create(CreateUserRequest {
             name: unique_name.clone(),
             email: format!("filter-{}@example.com", ts),
-            password: Some("SecurePassword123!".to_string()),
+            password: Some(crate::support::fixture_password()?),
             global_role: Some("observer".to_string()),
             sso_enabled: Some(false),
             api_only: Some(false),
@@ -67,7 +67,7 @@ async fn create_user() -> Result<()> {
     let create_req = CreateUserRequest {
         name: "Test User".to_string(),
         email: format!("test-{}@example.com", chrono::Utc::now().timestamp()),
-        password: Some("SecurePassword123!".to_string()),
+        password: Some(crate::support::fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),
         api_only: Some(false),
@@ -104,7 +104,7 @@ async fn read_user() -> Result<()> {
     let create_req = CreateUserRequest {
         name: "Read Test User".to_string(),
         email: format!("read-{}@example.com", chrono::Utc::now().timestamp()),
-        password: Some("SecurePassword123!".to_string()),
+        password: Some(crate::support::fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),
         api_only: Some(false),
@@ -138,7 +138,7 @@ async fn update_user() -> Result<()> {
     let create_req = CreateUserRequest {
         name: "Update Test User".to_string(),
         email: format!("update-{}@example.com", chrono::Utc::now().timestamp()),
-        password: Some("SecurePassword123!".to_string()),
+        password: Some(crate::support::fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),
         api_only: Some(false),
@@ -178,7 +178,7 @@ async fn delete_user() -> Result<()> {
     let create_req = CreateUserRequest {
         name: "Delete Test User".to_string(),
         email: format!("delete-{}@example.com", chrono::Utc::now().timestamp()),
-        password: Some("SecurePassword123!".to_string()),
+        password: Some(crate::support::fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),
         api_only: Some(false),

@@ -5,6 +5,8 @@ use wiremock::{
     matchers::{body_string_contains, header, method, path, query_param},
 };
 
+mod support;
+
 fn policy(max_retries: u32) -> RetryPolicy {
     RetryPolicy {
         max_retries,
@@ -140,7 +142,7 @@ async fn explicit_timeout_keeps_custom_client_before_and_after_login() {
             builder.timeout(limit).unwrap().http_client(custom.clone())
         };
         let client = builder
-            .login("test@example.test", "placeholder")
+            .login("test@example.test", support::fixture_password().unwrap())
             .await
             .unwrap()
             .build();

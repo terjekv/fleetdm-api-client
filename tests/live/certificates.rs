@@ -51,7 +51,7 @@ async fn create_and_delete_custom_scep_ca() -> Result<()> {
         custom_scep_proxy: Some(CustomScepProxyConfig {
             name: ca_name.clone(),
             url: "https://scep.example.com/scep".to_string(),
-            challenge: "test-challenge-password".to_string(),
+            challenge: crate::support::fixture_password()?,
         }),
         custom_est_proxy: None,
         hydrant: None,
@@ -96,7 +96,7 @@ async fn create_and_delete_custom_est_ca() -> Result<()> {
             name: ca_name.clone(),
             url: "https://est.example.com/.well-known/est".to_string(),
             username: "test-user".to_string(),
-            password: "test-password".to_string(),
+            password: crate::support::fixture_password()?,
         }),
         hydrant: None,
         smallstep: None,

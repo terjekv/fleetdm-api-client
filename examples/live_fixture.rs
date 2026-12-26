@@ -11,6 +11,9 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
+#[path = "../tests/support/mod.rs"]
+mod support;
+
 #[derive(Serialize, Deserialize)]
 struct PendingFixture {
     token: String,
@@ -57,11 +60,9 @@ async fn setup(path: &Path, preview: bool) -> Result<(), Box<dyn std::error::Err
         std::process::id(),
         chrono::Utc::now().timestamp_millis()
     );
-    let mut random = [0; 16];
-    getrandom::fill(&mut random).map_err(|_| "could not generate fixture password")?;
     let mut fixture = PendingFixture {
         token: client.token().to_string(),
-        user_password: format!("Fixture-{:032x}-Aa1!", u128::from_ne_bytes(random)),
+        user_password: support::fixture_password()?,
         run_id: run_id.clone(),
         host_id: host.id(),
         original_fleet_id: host.team_id().unwrap_or(0),

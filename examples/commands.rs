@@ -12,8 +12,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .per_page(10)
         .send_detailed()
         .await?;
-    for command in commands.results() {
-        println!("{} {}", command.command_uuid(), command.status());
-    }
+    let pending = commands
+        .results()
+        .iter()
+        .filter(|command| command.status().eq_ignore_ascii_case("pending"))
+        .count();
+    println!(
+        "Pending commands on this page: {pending} of {}",
+        commands.results().len()
+    );
     Ok(())
 }
