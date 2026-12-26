@@ -29,7 +29,7 @@ async fn list_users() -> Result<()> {
 async fn list_users_with_query_filter() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let ts = chrono::Utc::now().timestamp();
+    let ts = crate::live::common::fixture_suffix();
     let unique_name = format!("FilterTestUser{}", ts);
 
     // Create a user with a unique name
@@ -66,7 +66,7 @@ async fn create_user() -> Result<()> {
 
     let create_req = CreateUserRequest {
         name: "Test User".to_string(),
-        email: format!("test-{}@example.com", chrono::Utc::now().timestamp()),
+        email: format!("test-{}@example.com", crate::live::common::fixture_suffix()),
         password: Some(crate::support::fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),
@@ -103,7 +103,7 @@ async fn read_user() -> Result<()> {
     // Create a user to read
     let create_req = CreateUserRequest {
         name: "Read Test User".to_string(),
-        email: format!("read-{}@example.com", chrono::Utc::now().timestamp()),
+        email: format!("read-{}@example.com", crate::live::common::fixture_suffix()),
         password: Some(crate::support::fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),
@@ -137,7 +137,10 @@ async fn update_user() -> Result<()> {
     // Create a user to update
     let create_req = CreateUserRequest {
         name: "Update Test User".to_string(),
-        email: format!("update-{}@example.com", chrono::Utc::now().timestamp()),
+        email: format!(
+            "update-{}@example.com",
+            crate::live::common::fixture_suffix()
+        ),
         password: Some(crate::support::fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),
@@ -177,7 +180,10 @@ async fn delete_user() -> Result<()> {
     // Create a user to delete
     let create_req = CreateUserRequest {
         name: "Delete Test User".to_string(),
-        email: format!("delete-{}@example.com", chrono::Utc::now().timestamp()),
+        email: format!(
+            "delete-{}@example.com",
+            crate::live::common::fixture_suffix()
+        ),
         password: Some(crate::support::fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),

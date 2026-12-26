@@ -48,13 +48,13 @@ impl ReportsEndpoint {
         crate::http::send_request(request.json(&req), self.client.retry_policy()).await
     }
 
-    /// `DELETE /api/v1/fleet/reports/id/:id`
+    /// Delete by numeric ID. Fleet 5 omits the `/id` segment.
     ///
     /// # Errors
     /// Fleet may report a missing report or deny access. Verify the report state
     /// after a timeout before repeating the deletion.
     pub async fn delete(&self, report_id: u64) -> Result<()> {
-        let path = crate::paths::report_delete(report_id);
+        let path = self.client.routes.report_delete(report_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
         crate::http::send_empty_request(request, self.client.retry_policy()).await
     }
@@ -62,9 +62,25 @@ impl ReportsEndpoint {
     /// `DELETE /api/v1/fleet/reports/:name`, optionally scoped to a fleet.
     ///
     /// # Errors
-    /// Rejects blank names and whole dot segments. Verify the report and fleet scope
-    /// before repeating a deletion.
+    /// Rejects blank names, whole dot segments and Fleet 5 servers. Numeric
+    /// names require [`build_for_server`](crate::FleetClientBuilder::build_for_server)
+    /// to confirm Fleet 4 before deletion.
     pub async fn delete_by_name(&self, name: &str, fleet_id: Option<u64>) -> Result<()> {
+        // Fleet 5 treats a numeric name as an ID. Never issue this request.
+        if self.client.routes == crate::paths::Routes::Fleet5 {
+            return Err(crate::FleetError::Validation(
+                "Fleet 5 requires deletion by report ID".into(),
+            ));
+        }
+        if self.client.routes == crate::paths::Routes::Pinned
+            && !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(crate::FleetError::Validation(
+                "use build_for_server to confirm Fleet 4 before deleting a numeric report name"
+                    .into(),
+            ));
+        }
         if name.trim().is_empty() {
             return Err(crate::FleetError::Validation(
                 "report name must not be empty".into(),

@@ -15,16 +15,16 @@ async fn team_creation_requires_premium() -> Result<()> {
     let client: FleetClient = live_client!();
 
     let create_req = CreateFleetRequest {
-        name: format!("Premium Test Team {}", chrono::Utc::now().timestamp()),
+        name: format!(
+            "Premium Test Team {}",
+            crate::live::common::fixture_suffix()
+        ),
     };
 
-    let result = client.fleets().create(create_req.clone()).await;
+    let result = client.fleets().create(create_req).await;
 
     match result {
-        Ok(_) => {
-            // If it succeeds, we have a Premium license - that's fine
-            Ok(())
-        }
+        Ok(created) => client.fleets().delete(created.fleet().id()).await,
         Err(FleetError::PremiumRequired { message, uuid }) => {
             // This is the expected error on free Fleet
             assert!(
@@ -164,7 +164,7 @@ async fn status_402_maps_to_premium_error() -> Result<()> {
         name: "Test".to_string(),
     };
 
-    let result = client.fleets().create(create_req.clone()).await;
+    let result = client.fleets().create(create_req).await;
 
     if let Err(e) = result {
         match e {

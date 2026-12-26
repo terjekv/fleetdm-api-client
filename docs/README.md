@@ -1,6 +1,7 @@
 # Documentation
 
 - [Getting started and API overview](../README.md)
+- [Migrating timestamps from 0.0.4](timestamps.md)
 - [Architecture and extension guide](architecture.md)
 - [API route coverage](missing_endpoints.md)
 - [Generated coverage checklist](endpoint_coverage_checklist.md)

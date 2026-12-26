@@ -1,5 +1,5 @@
+use crate::Timestamp;
 use crate::models::common::{OrderDirection, PaginationMeta, validate_list_options};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
@@ -38,9 +38,9 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     platform: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    created_at: Option<DateTime<Utc>>,
+    created_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    updated_at: Option<DateTime<Utc>>,
+    updated_at: Option<Timestamp>,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -67,10 +67,10 @@ impl Report {
     pub fn platform(&self) -> Option<&str> {
         self.platform.as_deref()
     }
-    pub fn created_at(&self) -> Option<DateTime<Utc>> {
+    pub fn created_at(&self) -> Option<Timestamp> {
         self.created_at
     }
-    pub fn updated_at(&self) -> Option<DateTime<Utc>> {
+    pub fn updated_at(&self) -> Option<Timestamp> {
         self.updated_at
     }
     pub fn extra(&self) -> &serde_json::Map<String, serde_json::Value> {

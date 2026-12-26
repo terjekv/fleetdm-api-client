@@ -1,6 +1,6 @@
+use crate::Timestamp;
 use crate::error::Result;
 use crate::models::common::{OrderDirection, PaginationMeta, validate_list_options};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
@@ -54,8 +54,8 @@ pub struct User {
     #[serde(skip_serializing_if = "Option::is_none")]
     mfa_enabled: Option<bool>,
 
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl User {
@@ -104,10 +104,10 @@ impl User {
     pub fn mfa_enabled(&self) -> Option<bool> {
         self.mfa_enabled
     }
-    pub fn created_at(&self) -> DateTime<Utc> {
+    pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
-    pub fn updated_at(&self) -> DateTime<Utc> {
+    pub fn updated_at(&self) -> Timestamp {
         self.updated_at
     }
 }

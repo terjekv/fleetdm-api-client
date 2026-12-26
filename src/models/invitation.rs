@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::common::PaginationMeta;
@@ -35,8 +35,8 @@ pub struct Invitation {
     global_role: Option<String>,
     #[serde(default)]
     teams: Vec<TeamRole>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl Invitation {
@@ -58,10 +58,10 @@ impl Invitation {
     pub fn teams(&self) -> &[TeamRole] {
         &self.teams
     }
-    pub fn created_at(&self) -> DateTime<Utc> {
+    pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
-    pub fn updated_at(&self) -> DateTime<Utc> {
+    pub fn updated_at(&self) -> Timestamp {
         self.updated_at
     }
 }

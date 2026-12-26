@@ -12,12 +12,25 @@ static AUTH_TOKEN: OnceCell<String> = OnceCell::const_new();
 static LIVE_FIXTURE: LazyLock<Result<Option<LiveFixture>>> =
     LazyLock::new(|| read_manifest("FLEET_FIXTURE_FILE"));
 
+/// Short numeric suffix for resources created during a live run.
+pub fn fixture_suffix() -> i64 {
+    fleetdm_api_client::Timestamp::now().as_microsecond()
+}
+
 /// Only an explicit license failure indicates an unavailable premium feature.
 pub fn is_optional_feature_error(error: &fleetdm_api_client::FleetError) -> bool {
     matches!(
         error,
         fleetdm_api_client::FleetError::PremiumRequired { .. }
     )
+}
+
+/// An unconfigured MDM preview cannot serve device or profile requests.
+pub fn is_mdm_unavailable(error: &fleetdm_api_client::FleetError) -> bool {
+    is_optional_feature_error(error)
+        || matches!(error,
+        fleetdm_api_client::FleetError::BadRequest(message)
+        if message.starts_with("MDM features aren't turned on in Fleet."))
 }
 
 #[derive(Deserialize)]
@@ -104,7 +117,8 @@ pub async fn authenticated_client() -> Result<Option<FleetClient>> {
     let client = FleetClient::builder(&url)?
         .with_retry_policy(RetryPolicy::aggressive())
         .with_token(token)?
-        .build();
+        .build_for_server()
+        .await?;
 
     Ok(Some(client))
 }

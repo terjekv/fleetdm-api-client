@@ -1,6 +1,6 @@
+use crate::Timestamp;
 use crate::error::Result;
 use crate::models::common::{OrderDirection, PaginationMeta, validate_list_options};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
@@ -49,8 +49,8 @@ pub struct Label {
     author_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     display_text: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl Label {
@@ -87,10 +87,10 @@ impl Label {
     pub fn display_text(&self) -> Option<&str> {
         self.display_text.as_deref()
     }
-    pub fn created_at(&self) -> DateTime<Utc> {
+    pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
-    pub fn updated_at(&self) -> DateTime<Utc> {
+    pub fn updated_at(&self) -> Timestamp {
         self.updated_at
     }
 }

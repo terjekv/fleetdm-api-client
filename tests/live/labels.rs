@@ -51,7 +51,7 @@ async fn labels_detailed() -> Result<()> {
 async fn label_lifecycle() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let ts = chrono::Utc::now().timestamp();
+    let ts = crate::live::common::fixture_suffix();
     let name = format!("Test Label {}", ts);
 
     // Create

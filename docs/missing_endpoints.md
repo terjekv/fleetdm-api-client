@@ -1,7 +1,7 @@
 # Fleet API Route Coverage
 
 Last updated: 2026-10-01
-Spec source: https://raw.githubusercontent.com/fleetdm/fleet/main/docs/REST%20API/rest-api.md
+Spec source: https://raw.githubusercontent.com/fleetdm/fleet/main/docs/API/rest-api.md
 Vendored reference: `docs/fleet-rest-api-main.md`
 
 ## Status
@@ -11,6 +11,11 @@ Vendored reference: `docs/fleet-rest-api-main.md`
 - Routes missing a generated wrapper: `0`
 
 ## Notes
+
+- The pinned `GET /api/v1/fleet/config` example separates the upstream
+  Firehose and filesystem alternatives. Sending both as duplicate `logging`
+  members would make the result ambiguous. The contract tests decode the
+  complete response with each alternative and reject conflicting keys.
 
 - `FleetClient::raw_api()` (`src/endpoints/raw_api.rs`) has a generated wrapper for every route recognized by the pinned documentation parser.
 - `raw_api` preserves response bytes (up to the 64 MiB in-memory safety limit) and headers and supports JSON, raw byte, multipart, and DELETE request bodies.

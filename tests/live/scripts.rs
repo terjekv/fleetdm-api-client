@@ -25,7 +25,7 @@ async fn list_scripts() -> Result<()> {
 async fn create_script() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let script_name = format!("test-script-{}.sh", chrono::Utc::now().timestamp());
+    let script_name = format!("test-script-{}.sh", crate::live::common::fixture_suffix());
     let create_req = CreateScriptRequest {
         name: script_name.clone(),
         script_contents: "#!/bin/bash\necho 'Hello from Fleet test script'\n".to_string(),
@@ -48,7 +48,7 @@ async fn create_script() -> Result<()> {
 async fn read_script() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let script_name = format!("read-script-{}.sh", chrono::Utc::now().timestamp());
+    let script_name = format!("read-script-{}.sh", crate::live::common::fixture_suffix());
     let create_req = CreateScriptRequest {
         name: script_name.clone(),
         script_contents: "#!/bin/bash\necho 'Hello from Fleet test script'\n".to_string(),
@@ -79,7 +79,7 @@ async fn read_script() -> Result<()> {
 async fn delete_script() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let script_name = format!("delete-script-{}.sh", chrono::Utc::now().timestamp());
+    let script_name = format!("delete-script-{}.sh", crate::live::common::fixture_suffix());
     let create_req = CreateScriptRequest {
         name: script_name.clone(),
         script_contents: "#!/bin/bash\necho 'Hello from Fleet test script'\n".to_string(),

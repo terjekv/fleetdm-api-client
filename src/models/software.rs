@@ -1,6 +1,6 @@
+use crate::Timestamp;
 use crate::models::common::OrderDirection;
 use crate::models::common::{deserialize_null_default, validate_label_targeting};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
@@ -9,15 +9,16 @@ use crate::models::common::{FileUpload, PaginationMeta};
 
 fn deserialize_empty_string_or_datetime<'de, D>(
     deserializer: D,
-) -> Result<Option<DateTime<Utc>>, D::Error>
+) -> Result<Option<Timestamp>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let value = Option::<String>::deserialize(deserializer)?;
     match value.as_deref() {
         None | Some("") => Ok(None),
-        Some(value) => DateTime::parse_from_rfc3339(value)
-            .map(|dt| Some(dt.with_timezone(&Utc)))
+        Some(value) => value
+            .parse::<Timestamp>()
+            .map(Some)
             .map_err(serde::de::Error::custom),
     }
 }
@@ -62,7 +63,7 @@ pub struct Software {
         deserialize_with = "deserialize_empty_string_or_datetime",
         skip_serializing_if = "Option::is_none"
     )]
-    last_opened_at: Option<DateTime<Utc>>,
+    last_opened_at: Option<Timestamp>,
 }
 
 impl Software {
@@ -96,16 +97,40 @@ impl Software {
     pub fn hosts_count(&self) -> Option<u32> {
         self.hosts_count
     }
-    pub fn last_opened_at(&self) -> Option<DateTime<Utc>> {
+    pub fn last_opened_at(&self) -> Option<Timestamp> {
         self.last_opened_at
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "VulnerabilityWire")]
 pub struct SoftwareVulnerability {
     cve: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     details_link: Option<String>,
+}
+
+// Fleet can return just the CVE ID for an OS version.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum VulnerabilityWire {
+    Id(String),
+    Detail {
+        cve: String,
+        details_link: Option<String>,
+    },
+}
+
+impl From<VulnerabilityWire> for SoftwareVulnerability {
+    fn from(value: VulnerabilityWire) -> Self {
+        match value {
+            VulnerabilityWire::Id(cve) => Self {
+                cve,
+                details_link: None,
+            },
+            VulnerabilityWire::Detail { cve, details_link } => Self { cve, details_link },
+        }
+    }
 }
 
 impl SoftwareVulnerability {
@@ -124,7 +149,7 @@ pub struct ListSoftwareResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    counts_updated_at: Option<DateTime<Utc>>,
+    counts_updated_at: Option<Timestamp>,
     #[serde(default)]
     meta: Option<PaginationMeta>,
 }
@@ -305,8 +330,10 @@ impl OperatingSystemKernel {
 pub struct OperatingSystemVersion {
     os_version_id: u64,
     hosts_count: u64,
-    name: String,
+    name: Option<String>,
+    #[serde(alias = "os_name")]
     name_only: String,
+    #[serde(alias = "os_version")]
     version: String,
     platform: String,
     #[serde(default)]
@@ -327,7 +354,7 @@ impl OperatingSystemVersion {
         self.hosts_count
     }
     pub fn name(&self) -> &str {
-        &self.name
+        self.name.as_deref().unwrap_or(&self.name_only)
     }
     pub fn name_only(&self) -> &str {
         &self.name_only
@@ -402,7 +429,7 @@ impl ListSoftwareResponse {
     pub fn count(&self) -> Option<u32> {
         self.count
     }
-    pub fn counts_updated_at(&self) -> Option<DateTime<Utc>> {
+    pub fn counts_updated_at(&self) -> Option<Timestamp> {
         self.counts_updated_at
     }
     pub fn meta(&self) -> Option<&PaginationMeta> {

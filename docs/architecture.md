@@ -12,7 +12,8 @@ and error-mapping behavior.
 ## Client and authentication
 
 `src/client.rs` owns `FleetClientBuilder<State>` and `FleetClient`. The builder
-starts as `FleetClientBuilder<Unauthenticated>` and exposes `build()` only after
+starts as `FleetClientBuilder<Unauthenticated>`. Both `build()` and
+`build_for_server()` become available only after
 `login()` or `with_token()` returns `FleetClientBuilder<Authenticated>`.
 
 Public authentication operations that intentionally require no token are
@@ -25,6 +26,32 @@ client transfers responsibility for those settings to the caller. An explicit
 builder `timeout()` overrides the request timeout in either builder order.
 Cloned clients share immutable state, including the validated, sensitive
 authorization header.
+
+## Route selection
+
+`build()` uses the pinned Fleet 4 paths. `build_for_server().await` makes one
+authenticated version request and stores the route selection in the client.
+An unknown major version returns `FleetError::Config`. A failed request never
+triggers a second mutation on an alternative path.
+
+| Curated operation | Fleet 4 | Fleet 5 |
+| --- | --- | --- |
+| Global policies | `/global/policies` | `/policies` |
+| Delete a report by ID | `/reports/id/{id}` | `/reports/{id}` |
+| Lookup by host identifier | `/hosts/identifier/{identifier}` | `/hosts/{identifier}` |
+| List Apple Business tokens | `/abm_tokens` | `/ab_tokens` |
+
+Paths are relative to `/api/v1/fleet`. Fleet 4 interprets `DELETE /reports/42`
+as deletion by name, while Fleet 5 interprets it as deletion by ID. Numeric
+report names therefore require a positively identified Fleet 4 server.
+`delete_by_name` rejects every name on Fleet 5.
+
+For Fleet 5 global policy writes, leave `team_id` and
+`conditional_access_enabled` unset. The list builder translates the legacy
+`team_id` filter into `fleet_id`. The probe covers the operations above.
+It does not translate deprecated team-specific paths, Premium workflows or
+generated raw requests. Check the [Fleet 5 release notes](https://fleetdm.com/releases/fleet-5-0-0)
+before upgrading a server.
 
 ## Shared HTTP transport
 

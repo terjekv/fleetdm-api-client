@@ -1,11 +1,6 @@
 [graph]
 all-features = true
 
-[advisories]
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "Keep public chrono timestamps until a breaking release. Library builds disable chrono's clock and other default features." },
-]
-
 [licenses]
 allow = [
     "Apache-2.0",

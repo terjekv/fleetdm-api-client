@@ -38,6 +38,7 @@ async fn login_with_invalid_credentials() -> Result<()> {
 
     // Test login with invalid credentials
     let result = FleetClient::builder(&url)?
+        .with_retry_policy(RetryPolicy::aggressive())
         .login("invalid@example.test", fixture_password()?)
         .await;
 
@@ -119,7 +120,7 @@ async fn exercise_password(client: &FleetClient, case: PasswordCase) -> Result<(
     let url = credentials()?.0;
     let email = format!(
         "password-{}@example.test",
-        chrono::Utc::now().timestamp_micros()
+        crate::live::common::fixture_suffix()
     );
     let initial = fixture_password()?;
     let replacement = fixture_password()?;
@@ -150,6 +151,7 @@ async fn exercise_password(client: &FleetClient, case: PasswordCase) -> Result<(
                 .await?;
         }
         let user = FleetClient::builder(&url)?
+            .with_retry_policy(RetryPolicy::aggressive())
             .login(&email, initial.clone())
             .await?
             .build();
@@ -179,6 +181,7 @@ async fn exercise_password(client: &FleetClient, case: PasswordCase) -> Result<(
             }
         }
         let authenticated = FleetClient::builder(&url)?
+            .with_retry_policy(RetryPolicy::aggressive())
             .login(email, replacement)
             .await?
             .build();
@@ -216,7 +219,7 @@ async fn forgot_password() -> Result<()> {
     let client: FleetClient = live_client!();
 
     // Create a test user
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = crate::live::common::fixture_suffix();
     let test_email = format!("forgot-{}@example.test", timestamp);
 
     let create_req = CreateUserRequest {
@@ -243,12 +246,15 @@ async fn forgot_password() -> Result<()> {
         Ok(_) => Ok(()),
         Err(FleetError::Api {
             status: 500,
+            message,
             response,
             ..
-        }) if response
-            .errors
-            .iter()
-            .any(|e| e.reason.contains("email not configured")) =>
+        }) if message
+            == "Cannot send password reset. Requires that SMTP or SES (email) is configured."
+            || response
+                .errors
+                .iter()
+                .any(|e| e.reason.contains("email not configured")) =>
         {
             Ok(())
         }
@@ -417,7 +423,7 @@ async fn test_user_model_accessors() -> Result<()> {
 async fn create_and_delete_sso_user() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = crate::live::common::fixture_suffix();
     let test_email = format!("sso-user-{}@example.com", timestamp);
 
     // Create an SSO user (no password required when SSO is enabled)

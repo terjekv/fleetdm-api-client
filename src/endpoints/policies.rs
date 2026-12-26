@@ -22,27 +22,45 @@ impl PoliciesEndpoint {
 
     /// Get a specific policy by ID
     pub async fn get(&self, policy_id: u64) -> Result<GetPolicyResponse> {
-        let path = crate::paths::policy(policy_id);
+        let path = self.client.routes.policy(policy_id);
         let request = self.client.request(reqwest::Method::GET, &path)?;
         crate::http::send_request(request, self.client.retry_policy()).await
     }
 
-    /// Create a new policy
+    fn validate_global_fields(
+        &self,
+        team_id: Option<u64>,
+        conditional_access: Option<bool>,
+    ) -> Result<()> {
+        if self.client.routes == crate::paths::Routes::Fleet5
+            && (team_id.is_some() || conditional_access.is_some())
+        {
+            return Err(crate::FleetError::Validation(
+                "Fleet 5 global policies do not accept team_id or conditional_access_enabled"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Create a new policy. Omit `team_id` and `conditional_access_enabled` on Fleet 5.
     pub async fn create(&self, req: CreatePolicyRequest) -> Result<GetPolicyResponse> {
         req.validate()?;
-        let path = crate::paths::POLICIES;
+        self.validate_global_fields(req.team_id, req.conditional_access_enabled)?;
+        let path = self.client.routes.policies();
         let request = self.client.request(reqwest::Method::POST, path)?;
         crate::http::send_request(request.json(&req), self.client.retry_policy()).await
     }
 
-    /// Update an existing policy
+    /// Update an existing policy. Omit `team_id` and `conditional_access_enabled` on Fleet 5.
     pub async fn update(
         &self,
         policy_id: u64,
         req: UpdatePolicyRequest,
     ) -> Result<GetPolicyResponse> {
         req.validate()?;
-        let path = crate::paths::policy(policy_id);
+        self.validate_global_fields(req.team_id, req.conditional_access_enabled)?;
+        let path = self.client.routes.policy(policy_id);
         let request = self.client.request(reqwest::Method::PATCH, &path)?;
         crate::http::send_request(request.json(&req), self.client.retry_policy()).await
     }
@@ -53,7 +71,7 @@ impl PoliciesEndpoint {
     /// Fleet may report a missing policy or deny access. Verify the policy state
     /// after a timeout before repeating the deletion.
     pub async fn delete(&self, policy_id: u64) -> Result<()> {
-        let path = format!("{}/delete", crate::paths::POLICIES);
+        let path = self.client.routes.delete_policies();
         let body = serde_json::json!({
             "ids": [policy_id]
         });
@@ -163,8 +181,14 @@ impl<'a> ListPoliciesBuilder<'a> {
     /// Execute the list policies query
     pub async fn send(self) -> Result<ListPoliciesResponse> {
         self.query.validate()?;
-        let params = self.query.to_query_params();
-        let path = crate::http::append_query_params(crate::paths::POLICIES, &params);
+        let query = match (self.client.routes, self.query.team_id) {
+            (crate::paths::Routes::Fleet5, Some(id)) => self.query.fleet_id(id),
+            _ => self.query,
+        };
+        let path = crate::http::append_query_params(
+            self.client.routes.policies(),
+            &query.to_query_params(),
+        );
 
         let request = self.client.request(reqwest::Method::GET, &path)?;
         crate::http::send_request(request, self.client.retry_policy()).await

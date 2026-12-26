@@ -2,7 +2,7 @@ use fleetdm_api_client::{
     FleetClient,
     models::user::{CreateUserRequest, UpdateUserRequest, User},
 };
-use ldap3::{LdapConnAsync, Scope, SearchEntry};
+use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
 use std::collections::HashMap;
 use std::env;
 use std::error::Error;
@@ -16,6 +16,7 @@ struct GroupRoleMapping {
 }
 
 struct LdapConfig {
+    settings: LdapConnSettings,
     url: String,
     bind_dn: String,
     bind_password: String,
@@ -264,6 +265,7 @@ fn load_ldap_config() -> Result<LdapConfig, Box<dyn Error>> {
         return Err(invalid_input("LDAP user lookup must contain {username}"));
     }
     Ok(LdapConfig {
+        settings: LdapConnSettings::new(),
         url,
         bind_dn: required_env("LDAP_BIND_DN")?,
         bind_password: required_env("LDAP_BIND_PASSWORD")?,
@@ -503,7 +505,8 @@ async fn run_sync_once(
         .with_token(&sync_config.fleet_token)?
         .build();
 
-    let (conn, mut ldap) = LdapConnAsync::new(&ldap_config.url).await?;
+    let (conn, mut ldap) =
+        LdapConnAsync::with_settings(ldap_config.settings.clone(), &ldap_config.url).await?;
     ldap3::drive!(conn);
     ldap.simple_bind(&ldap_config.bind_dn, &ldap_config.bind_password)
         .await?
@@ -591,6 +594,79 @@ mod tests {
         json!({"id":id,"name":"Fixture","email":format!("user{id}@example.test"),"sso_enabled":sso,
             "global_role":"observer","force_password_reset":false,"gravatar_url":"",
             "created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"})
+    }
+
+    #[tokio::test]
+    #[ignore = "scripts/test-ldap-sync.py starts a private LDAPS server"]
+    async fn local_ldaps_sync() -> Result<(), Box<dyn Error>> {
+        let server = MockServer::start().await;
+        let sync = SyncConfig {
+            fleet_url: server.uri(),
+            fleet_token: "fixture".into(),
+            cleanup_unmapped_sso: true,
+            fleet_users_per_page: 10,
+            sync_interval_seconds: None,
+        };
+        let port: u16 = required_env("TEST_LDAPS_PORT")?.parse()?;
+        let mut ldap = LdapConfig {
+            settings: LdapConnSettings::new(),
+            url: format!("ldaps://127.0.0.1:{port}"),
+            bind_dn: "cn=admin,dc=example,dc=test".into(),
+            bind_password: required_env("TEST_LDAPS_PASSWORD")?,
+            group_member_attribute: "memberUid".into(),
+            group_role_mappings: vec![GroupRoleMapping {
+                group_dn: "cn=admins,dc=example,dc=test".into(),
+                role: "admin".into(),
+            }],
+            user_dn_template: Some("uid={username},dc=example,dc=test".into()),
+            user_search_base_dn: Some("dc=example,dc=test".into()),
+            user_lookup_filter_template: Some("(uid={username})".into()),
+            user_email_attribute: "mail".into(),
+        };
+        // Trust the ephemeral certificate only for this connection.
+        assert!(run_sync_once(&sync, &ldap).await.is_err());
+        let pem = std::fs::read(required_env("TEST_LDAPS_CERT")?)?;
+        let tls = native_tls::TlsConnector::builder()
+            .add_root_certificate(native_tls::Certificate::from_pem(&pem)?)
+            .build()?;
+        ldap.settings = ldap.settings.set_connector(tls);
+
+        ldap.group_role_mappings.push(GroupRoleMapping {
+            group_dn: "cn=missing,dc=example,dc=test".into(),
+            role: "observer".into(),
+        });
+        assert!(run_sync_once(&sync, &ldap).await.is_err());
+        assert!(server.received_requests().await.unwrap().is_empty());
+        ldap.group_role_mappings.pop();
+
+        Mock::given(method("GET"))
+            .and(path("/api/v1/fleet/users"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "users": [user(1,true),user(2,false),user(3,true)]
+            })))
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/v1/fleet/users/1"))
+            .and(wiremock::matchers::body_json(
+                json!({"global_role":"admin"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"user":user(1,true)})))
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/v1/fleet/users/3"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        run_sync_once(&sync, &ldap).await?;
+        ldap.user_dn_template = None;
+        run_sync_once(&sync, &ldap).await?;
+        Ok(())
     }
 
     #[test]

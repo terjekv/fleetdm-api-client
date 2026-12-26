@@ -217,7 +217,7 @@ impl HostsEndpoint {
     /// Blank identifiers and whole dot segments fail before dispatch. Unknown hosts
     /// may return [`crate::FleetError::NotFound`].
     pub async fn get_by_identifier(&self, identifier: &str) -> Result<GetHostResponse> {
-        let path = crate::paths::host_identifier(identifier)?;
+        let path = self.client.routes.host_identifier(identifier)?;
         let request = self.client.request(reqwest::Method::GET, &path)?;
         crate::http::send_request(request, self.client.retry_policy()).await
     }

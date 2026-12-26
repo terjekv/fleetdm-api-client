@@ -108,10 +108,27 @@ An iteration error is logged and the loop continues after the interval. Use an
 external supervisor for restarts, health checks, structured logging, and secret
 rotation in production.
 
+## Local integration test
+
+Run `scripts/test-ldap-sync.py` from the repository root with Python 3,
+OpenSSL and OpenLDAP (`slapd`, `slapadd` and standard schemas) installed.
+On macOS, use the Homebrew OpenLDAP binaries. Add the formula's `libexec` and
+`sbin` directories to `PATH` before running the script.
+
+The script starts an unprivileged directory on a temporary loopback port.
+It generates a password and certificate for this run. The test checks that
+the default trust store rejects that certificate, then trusts it only for
+the test connection. It exercises direct DN and subtree lookups and verifies
+that a missing group stops reconciliation before any Fleet requests.
+
+A local mock checks role updates, preservation of local users and removal
+of unmapped SSO accounts. The test ignores production LDAP and Fleet settings.
+It does not need a system trust change or an external directory.
+
 ## Security notes
 
 - Validate the LDAP server trust configuration and use a nonempty bind password.
 - Keep the LDAP bind account and Fleet token least-privileged.
 - Supply secrets through a secret manager rather than a checked-in shell file.
-- Review output handling because email addresses and group DNs are logged.
+- Review output handling because group DNs are logged.
 - Test cleanup with `LDAP_SYNC_CLEANUP_SSO` unset before enabling deletion.

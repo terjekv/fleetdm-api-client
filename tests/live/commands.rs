@@ -1,6 +1,6 @@
 //! MDM commands endpoint tests
 
-use crate::live_client;
+use crate::{live_client, live_fixture};
 use fleetdm_api_client::FleetClient;
 use fleetdm_api_client::Result;
 
@@ -8,7 +8,14 @@ use fleetdm_api_client::Result;
 async fn list_commands() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let result = client.commands().list().per_page(10).send_detailed().await;
+    let host = client.hosts().get(live_fixture!().host_id).await?;
+    let result = client
+        .commands()
+        .list()
+        .host_identifier(host.host().uuid())
+        .per_page(10)
+        .send_detailed()
+        .await;
     match result {
         Ok(commands) => {
             assert!(
@@ -28,7 +35,7 @@ async fn list_commands() -> Result<()> {
                 );
             }
         }
-        Err(error) if crate::live::common::is_optional_feature_error(&error) => {
+        Err(error) if crate::live::common::is_mdm_unavailable(&error) => {
             // MDM not configured — acceptable
         }
         Err(error) => return Err(error),
@@ -57,16 +64,18 @@ async fn list_commands_with_filters() -> Result<()> {
                 "filtering by bogus host_identifier should return no commands"
             );
         }
-        Err(error) if crate::live::common::is_optional_feature_error(&error) => {
+        Err(error) if crate::live::common::is_mdm_unavailable(&error) => {
             // MDM not configured — acceptable
         }
         Err(error) => return Err(error),
     }
 
     // Filter by request_type
+    let host = client.hosts().get(live_fixture!().host_id).await?;
     let result = client
         .commands()
         .list()
+        .host_identifier(host.host().uuid())
         .request_type("DeviceLock")
         .per_page(10)
         .send_detailed()
@@ -82,7 +91,7 @@ async fn list_commands_with_filters() -> Result<()> {
                 );
             }
         }
-        Err(error) if crate::live::common::is_optional_feature_error(&error) => {
+        Err(error) if crate::live::common::is_mdm_unavailable(&error) => {
             // MDM not configured — acceptable
         }
         Err(error) => return Err(error),

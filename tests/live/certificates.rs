@@ -41,7 +41,7 @@ async fn list_certificate_authorities() -> Result<()> {
 async fn create_and_delete_custom_scep_ca() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = crate::live::common::fixture_suffix();
     let ca_name = format!("test_scep_ca_{}", timestamp);
 
     // Create a custom SCEP CA
@@ -84,7 +84,7 @@ async fn create_and_delete_custom_scep_ca() -> Result<()> {
 async fn create_and_delete_custom_est_ca() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = crate::live::common::fixture_suffix();
     let ca_name = format!("test_est_ca_{}", timestamp);
 
     // Create a custom EST CA
@@ -219,7 +219,7 @@ async fn create_and_delete_certificate_template() -> Result<()> {
         Err(error) => return Err(error),
     };
 
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = crate::live::common::fixture_suffix();
     let cert_name = format!("test_cert_{}", timestamp);
 
     // Create a certificate template
@@ -290,7 +290,7 @@ async fn get_certificate_template() -> Result<()> {
 async fn full_ca_lifecycle() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = crate::live::common::fixture_suffix();
     let ca_name = format!("test_lifecycle_ca_{}", timestamp);
 
     // 1. Create CA
