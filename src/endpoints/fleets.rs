@@ -48,6 +48,10 @@ impl FleetsEndpoint {
     }
 
     /// `DELETE /api/v1/fleet/fleets/:id`
+    ///
+    /// # Errors
+    /// Fleet may report a missing fleet or deny access. Verify the fleet state after
+    /// a timeout before repeating the deletion.
     pub async fn delete(&self, fleet_id: u64) -> Result<()> {
         let path = crate::paths::fleet(fleet_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
@@ -62,6 +66,10 @@ impl FleetsEndpoint {
     }
 
     /// `PATCH /api/v1/fleet/fleets/:id/secrets`
+    ///
+    /// # Errors
+    /// Invalid secret lists fail locally. After an ambiguous error read the current
+    /// secrets before replacing them again.
     pub async fn update_secrets(
         &self,
         fleet_id: u64,
@@ -97,7 +105,7 @@ impl FleetsEndpoint {
     ) -> Result<ListPoliciesResponse> {
         let path = crate::paths::fleet_policies(fleet_id);
         let params = merge_inherited
-            .map(|merge| vec![("merge_inherited".into(), merge.to_string())])
+            .map(|merge| vec![("merge_inherited", merge.to_string())])
             .unwrap_or_default();
         let path = crate::http::append_query_params(&path, &params);
         let request = self.client.request(reqwest::Method::GET, &path)?;
@@ -147,6 +155,9 @@ impl FleetsEndpoint {
     }
 
     /// `POST /api/v1/fleet/fleets/:fleet_id/policies/delete`
+    ///
+    /// # Errors
+    /// Rejects empty policy ID lists. Check which policies remain after a timeout.
     pub async fn delete_policies(
         &self,
         fleet_id: u64,
@@ -183,10 +194,10 @@ impl FleetsEndpoint {
         let path = crate::paths::fleet_agent_options(fleet_id);
         let mut params = Vec::new();
         if let Some(force) = force {
-            params.push(("force".into(), force.to_string()));
+            params.push(("force", force.to_string()));
         }
         if let Some(dry_run) = dry_run {
-            params.push(("dry_run".into(), dry_run.to_string()));
+            params.push(("dry_run", dry_run.to_string()));
         }
         let path = crate::http::append_query_params(&path, &params);
         let request = self.client.request(reqwest::Method::POST, &path)?;
@@ -195,6 +206,7 @@ impl FleetsEndpoint {
 }
 
 /// Builder for constructing list fleets queries.
+#[must_use]
 pub struct ListFleetsBuilder<'a> {
     client: &'a FleetClient,
     query: ListFleetsQuery,

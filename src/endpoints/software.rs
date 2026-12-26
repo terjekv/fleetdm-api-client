@@ -154,19 +154,70 @@ impl SoftwareEndpoint {
     ) -> Result<SoftwarePackageResponse> {
         body.validate()?;
         let response = crate::http::send_rebuildable_request(
-            || {
-                let form =
-                    reqwest::multipart::Form::new().part("software", body.software.to_part()?);
-                let form = add_package_options(form, &body.options);
-                Ok(self
-                    .client
-                    .request(reqwest::Method::POST, paths::SOFTWARE_PACKAGE)?
-                    .multipart(form))
+            || self.package_request(body.software.to_part()?, &body.options),
+            self.client.retry_policy(),
+        )
+        .await?;
+        crate::http::handle_response(response).await
+    }
+
+    /// Stream a software package from disk without buffering the entire file.
+    /// Keep the file unchanged until completion. Each 429 retry reopens it and
+    /// checks its size and modification time. Allow a suitable request timeout.
+    ///
+    /// # Errors
+    /// Returns a validation error for invalid options, filenames and empty files.
+    /// Returns a configuration error for unreadable or changed files.
+    pub async fn upload_package_file(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        options: &SoftwarePackageOptions,
+    ) -> Result<SoftwarePackageResponse> {
+        options.validate()?;
+        let path = path.as_ref();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| FleetError::Validation("expected a UTF-8 package filename".into()))?;
+        crate::models::software::validate_package_filename(name)?;
+        let file_error =
+            |error| FleetError::Config(format!("cannot read software package: {error}"));
+        let original = tokio::fs::metadata(path).await.map_err(file_error)?;
+        if !original.is_file() || original.len() == 0 {
+            return Err(FleetError::Validation(
+                "expected a nonempty regular file".into(),
+            ));
+        }
+        let modified = original.modified().map_err(file_error)?;
+        let response = crate::http::send_rebuildable_async(
+            || async {
+                let file = tokio::fs::File::open(path).await.map_err(file_error)?;
+                let current = file.metadata().await.map_err(file_error)?;
+                if current.len() != original.len()
+                    || current.modified().map_err(file_error)? != modified
+                {
+                    return Err(FleetError::Config("package changed during upload".into()));
+                }
+                let part = reqwest::multipart::Part::stream_with_length(file, original.len())
+                    .file_name(name.to_owned());
+                self.package_request(part, options)
             },
             self.client.retry_policy(),
         )
         .await?;
         crate::http::handle_response(response).await
+    }
+
+    fn package_request(
+        &self,
+        file: reqwest::multipart::Part,
+        options: &SoftwarePackageOptions,
+    ) -> Result<reqwest::RequestBuilder> {
+        let form = reqwest::multipart::Form::new().part("software", file);
+        Ok(self
+            .client
+            .request(reqwest::Method::POST, paths::SOFTWARE_PACKAGE)?
+            .multipart(add_package_options(form, options)))
     }
 
     pub async fn create_app_store_app(
@@ -268,6 +319,9 @@ impl SoftwareEndpoint {
         crate::http::handle_file_response(response).await
     }
 
+    /// # Errors
+    /// Fleet can reject removal or report a missing title. Check the title after a
+    /// timeout.
     pub async fn delete_icon(&self, title_id: u64, fleet_id: u64) -> Result<()> {
         let base = paths::software_icon(title_id);
         let path = crate::http::append_query_params(
@@ -302,6 +356,9 @@ impl SoftwareEndpoint {
         crate::http::handle_file_stream_response(response).await
     }
 
+    /// # Errors
+    /// Check the selected fleet’s software availability before repeating a timed-out
+    /// request.
     pub async fn delete_available_for_install(&self, title_id: u64, fleet_id: u64) -> Result<()> {
         let base = paths::software_available_for_install(title_id);
         let path = crate::http::append_query_params(
@@ -353,6 +410,11 @@ impl SoftwareEndpoint {
         crate::http::send_request(request, self.client.retry_policy()).await
     }
 
+    /// Queue a software installation on the target host.
+    ///
+    /// # Errors
+    /// Rejects zero IDs. A timeout can follow acceptance. Check the host before
+    /// retrying.
     pub async fn install_on_host(&self, host_id: u64, title_id: u64) -> Result<()> {
         validate_action_ids(host_id, title_id)?;
         let path = paths::host_software_action(host_id, title_id, "install");
@@ -360,6 +422,11 @@ impl SoftwareEndpoint {
         crate::http::send_empty_request(request, self.client.retry_policy()).await
     }
 
+    /// Queue removal of a software title from the target host.
+    ///
+    /// # Errors
+    /// Rejects zero IDs. A timeout can follow acceptance. Check the host before
+    /// retrying.
     pub async fn uninstall_on_host(&self, host_id: u64, title_id: u64) -> Result<()> {
         validate_action_ids(host_id, title_id)?;
         let path = paths::host_software_action(host_id, title_id, "uninstall");
@@ -367,13 +434,18 @@ impl SoftwareEndpoint {
         crate::http::send_empty_request(request, self.client.retry_policy()).await
     }
 
+    /// Fetch a software installation result by its UUID.
+    ///
+    /// # Errors
+    /// Rejects blank identifiers and whole dot segments. A missing result may return
+    /// [`crate::FleetError::NotFound`].
     pub async fn install_result(&self, install_uuid: &str) -> Result<SoftwareInstallResult> {
         if install_uuid.trim().is_empty() {
             return Err(FleetError::Validation(
                 "install UUID must not be empty".into(),
             ));
         }
-        let path = paths::software_install_result(install_uuid);
+        let path = paths::software_install_result(install_uuid)?;
         let request = self.client.request(reqwest::Method::GET, &path)?;
         crate::http::send_request(request, self.client.retry_policy()).await
     }
@@ -389,6 +461,7 @@ fn validate_action_ids(host_id: u64, title_id: u64) -> Result<()> {
 }
 
 /// Builder for constructing list software queries
+#[must_use]
 pub struct ListSoftwareBuilder<'a> {
     client: &'a FleetClient,
     query: ListSoftwareQuery,

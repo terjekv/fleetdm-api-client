@@ -76,6 +76,7 @@ pub struct User {
     pub id: u64,
     pub email: String,
     pub name: String,
+    /// Omitted on current servers. Authenticated accounts default to enabled.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
     pub force_password_reset: bool,

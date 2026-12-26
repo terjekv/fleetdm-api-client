@@ -1,18 +1,11 @@
 use crate::models::common::OrderDirection;
+use crate::models::common::{deserialize_null_default, validate_label_targeting};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
 use crate::error::{FleetError, Result as FleetResult};
 use crate::models::common::{FileUpload, PaginationMeta};
-
-fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de> + Default,
-{
-    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
-}
 
 fn deserialize_empty_string_or_datetime<'de, D>(
     deserializer: D,
@@ -437,20 +430,11 @@ pub struct SoftwarePackageOptions {
 
 impl SoftwarePackageOptions {
     pub(crate) fn validate(&self) -> FleetResult<()> {
-        let targeting_modes = [
-            !self.labels_include_all.is_empty(),
-            !self.labels_include_any.is_empty(),
-            !self.labels_exclude_any.is_empty(),
-        ]
-        .into_iter()
-        .filter(|set| *set)
-        .count();
-        if targeting_modes > 1 {
-            return Err(FleetError::Validation(
-                "only one labels_include_all, labels_include_any, or labels_exclude_any mode may be used"
-                    .into(),
-            ));
-        }
+        validate_label_targeting(
+            &self.labels_include_all,
+            &self.labels_include_any,
+            &self.labels_exclude_any,
+        )?;
         if [
             self.install_script.as_deref(),
             self.uninstall_script.as_deref(),
@@ -508,19 +492,24 @@ pub struct UploadSoftwarePackageRequest {
 impl UploadSoftwarePackageRequest {
     pub(crate) fn validate(&self) -> FleetResult<()> {
         self.options.validate()?;
-        let filename = self.software.filename().to_ascii_lowercase();
-        if ![
-            ".pkg", ".msi", ".exe", ".deb", ".rpm", ".tar.gz", ".ipa", ".sh", ".ps1",
-        ]
-        .iter()
-        .any(|extension| filename.ends_with(extension))
-        {
-            return Err(FleetError::Validation(
-                "unsupported software package extension".into(),
-            ));
-        }
-        Ok(())
+        validate_package_filename(self.software.filename())
     }
+}
+
+pub(crate) fn validate_package_filename(filename: &str) -> FleetResult<()> {
+    crate::models::common::validate_upload_filename(filename)?;
+    let filename = filename.to_ascii_lowercase();
+    if ![
+        ".pkg", ".msi", ".exe", ".deb", ".rpm", ".tar.gz", ".ipa", ".sh", ".ps1",
+    ]
+    .iter()
+    .any(|extension| filename.ends_with(extension))
+    {
+        return Err(FleetError::Validation(
+            "unsupported software package extension".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Request for updating a custom software package.
@@ -545,17 +534,7 @@ impl UpdateSoftwarePackageRequest {
             ));
         }
         if let Some(software) = &self.software {
-            let filename = software.filename().to_ascii_lowercase();
-            if ![
-                ".pkg", ".msi", ".exe", ".deb", ".rpm", ".tar.gz", ".ipa", ".sh", ".ps1",
-            ]
-            .iter()
-            .any(|extension| filename.ends_with(extension))
-            {
-                return Err(FleetError::Validation(
-                    "unsupported software package extension".into(),
-                ));
-            }
+            validate_package_filename(software.filename())?;
         }
         Ok(())
     }
@@ -749,7 +728,7 @@ pub struct CreateAppStoreAppRequest {
 
 impl CreateAppStoreAppRequest {
     pub(crate) fn validate(&self) -> FleetResult<()> {
-        validate_app_targeting(
+        validate_label_targeting(
             &self.labels_include_all,
             &self.labels_include_any,
             &self.labels_exclude_any,
@@ -804,7 +783,7 @@ pub struct UpdateAppStoreAppRequest {
 
 impl UpdateAppStoreAppRequest {
     pub(crate) fn validate(&self) -> FleetResult<()> {
-        validate_app_targeting(
+        validate_label_targeting(
             &self.labels_include_all,
             &self.labels_include_any,
             &self.labels_exclude_any,
@@ -849,19 +828,6 @@ impl UpdateAppStoreAppRequest {
     }
 }
 
-fn validate_app_targeting(all: &[String], any: &[String], exclude: &[String]) -> FleetResult<()> {
-    let modes = [!all.is_empty(), !any.is_empty(), !exclude.is_empty()]
-        .into_iter()
-        .filter(|used| *used)
-        .count();
-    if modes > 1 {
-        return Err(FleetError::Validation(
-            "only one label targeting mode may be used".into(),
-        ));
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateAppStoreAppResponse {
     software_title_id: u64,
@@ -895,7 +861,7 @@ pub struct FleetMaintainedApp {
     name: String,
     slug: String,
     platform: String,
-    version: String,
+    version: Option<String>,
     #[serde(default)]
     filename: Option<String>,
     #[serde(default)]
@@ -923,8 +889,13 @@ impl FleetMaintainedApp {
     pub fn platform(&self) -> &str {
         &self.platform
     }
+    /// Version or an empty string if omitted from the listing.
     pub fn version(&self) -> &str {
-        &self.version
+        self.version.as_deref().unwrap_or_default()
+    }
+    /// Version supplied by Fleet, if available.
+    pub fn version_opt(&self) -> Option<&str> {
+        self.version.as_deref()
     }
     pub fn filename(&self) -> Option<&str> {
         self.filename.as_deref()
@@ -1014,7 +985,7 @@ impl CreateFleetMaintainedAppRequest {
                 "fleet_maintained_app_id must be greater than zero".into(),
             ));
         }
-        validate_app_targeting(
+        validate_label_targeting(
             &self.options.labels_include_all,
             &self.options.labels_include_any,
             &self.options.labels_exclude_any,
@@ -1035,13 +1006,17 @@ impl CreateFleetMaintainedAppResponse {
 
 /// Result of a custom-package or Fleet-maintained-app installation.
 #[derive(Clone, Deserialize)]
-pub struct SoftwareInstallResult {
+#[serde(from = "InstallEnvelope")]
+pub struct SoftwareInstallResult(InstallFields);
+
+#[derive(Clone, Deserialize)]
+struct InstallFields {
     install_uuid: String,
     software_title: String,
-    software_title_id: u64,
+    software_title_id: Option<u64>,
     software_package: String,
     host_id: u64,
-    host_display_name: String,
+    host_display_name: Option<String>,
     status: String,
     #[serde(default)]
     output: Option<String>,
@@ -1051,36 +1026,55 @@ pub struct SoftwareInstallResult {
     post_install_script_output: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum InstallEnvelope {
+    Current { results: InstallFields },
+    Flat(InstallFields),
+}
+
+impl From<InstallEnvelope> for SoftwareInstallResult {
+    fn from(wire: InstallEnvelope) -> Self {
+        let (InstallEnvelope::Current { results } | InstallEnvelope::Flat(results)) = wire;
+        Self(results)
+    }
+}
+
 impl SoftwareInstallResult {
     pub fn install_uuid(&self) -> &str {
-        &self.install_uuid
+        &self.0.install_uuid
     }
     pub fn software_title(&self) -> &str {
-        &self.software_title
+        &self.0.software_title
     }
+    /// Legacy ID, zero when Fleet has removed the title.
     pub fn software_title_id(&self) -> u64 {
-        self.software_title_id
+        self.0.software_title_id.unwrap_or_default()
+    }
+    /// Title ID if the referenced title still exists.
+    pub fn software_title_id_opt(&self) -> Option<u64> {
+        self.0.software_title_id
     }
     pub fn software_package(&self) -> &str {
-        &self.software_package
+        &self.0.software_package
     }
     pub fn host_id(&self) -> u64 {
-        self.host_id
+        self.0.host_id
     }
     pub fn host_display_name(&self) -> &str {
-        &self.host_display_name
+        self.0.host_display_name.as_deref().unwrap_or_default()
     }
     pub fn status(&self) -> &str {
-        &self.status
+        &self.0.status
     }
     pub fn output(&self) -> Option<&str> {
-        self.output.as_deref()
+        self.0.output.as_deref()
     }
     pub fn pre_install_query_output(&self) -> Option<&str> {
-        self.pre_install_query_output.as_deref()
+        self.0.pre_install_query_output.as_deref()
     }
     pub fn post_install_script_output(&self) -> Option<&str> {
-        self.post_install_script_output.as_deref()
+        self.0.post_install_script_output.as_deref()
     }
 }
 
@@ -1096,6 +1090,7 @@ impl GetSoftwareResponse {
 }
 
 #[derive(Debug, Default, Clone)]
+#[must_use]
 pub struct ListSoftwareQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -1159,11 +1154,7 @@ impl ListSoftwareQuery {
             params.push(("order_key".to_string(), order_key.as_str().to_string()));
         }
         if let Some(order_direction) = self.order_direction {
-            let direction = match order_direction {
-                OrderDirection::Asc => "asc",
-                OrderDirection::Desc => "desc",
-            };
-            params.push(("order_direction".to_string(), direction.to_string()));
+            params.push(("order_direction".into(), order_direction.to_string()));
         }
         if let Some(team_id) = self.team_id {
             params.push(("team_id".to_string(), team_id.to_string()));

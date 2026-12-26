@@ -33,7 +33,7 @@ impl<'a> VulnerabilitiesEndpoint<'a> {
         fleet_id: Option<u64>,
     ) -> Result<Option<VulnerabilityDetails>> {
         validate_cve(cve)?;
-        let base = paths::vulnerability(cve);
+        let base = paths::vulnerability(cve)?;
         let params = fleet_id
             .map(|id| vec![("fleet_id".to_string(), id.to_string())])
             .unwrap_or_default();
@@ -69,6 +69,7 @@ fn validate_cve(cve: &str) -> Result<()> {
     Ok(())
 }
 
+#[must_use]
 pub struct ListVulnerabilitiesBuilder<'a> {
     client: &'a FleetClient,
     query: ListVulnerabilitiesQuery,

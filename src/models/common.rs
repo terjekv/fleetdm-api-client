@@ -5,6 +5,35 @@ use strum::{Display, EnumString};
 
 use crate::error::{FleetError, Result};
 
+/// For Fleet fields where a null collection means an empty collection.
+pub(crate) fn deserialize_null_default<'de, D, T>(
+    deserializer: D,
+) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+pub(crate) fn validate_label_targeting(
+    all: &[String],
+    any: &[String],
+    exclude: &[String],
+) -> Result<()> {
+    if [all, any, exclude]
+        .iter()
+        .filter(|labels| !labels.is_empty())
+        .count()
+        > 1
+    {
+        return Err(FleetError::Validation(
+            "only one label targeting mode may be used".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Pagination information for list responses
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PaginationMeta {
@@ -25,12 +54,16 @@ pub struct PaginatedResponse<T> {
 #[derive(Clone, PartialEq, Eq)]
 pub struct FileUpload {
     filename: String,
-    bytes: Vec<u8>,
+    bytes: bytes::Bytes,
     content_type: Option<String>,
 }
 
 impl FileUpload {
     /// Create an upload with a filename and file contents.
+    ///
+    /// # Errors
+    /// Rejects empty content and unsafe basenames, including paths and names longer
+    /// than 255 bytes.
     pub fn new(filename: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Result<Self> {
         let filename = filename.into();
         let bytes = bytes.into();
@@ -42,12 +75,15 @@ impl FileUpload {
         }
         Ok(Self {
             filename,
-            bytes,
+            bytes: bytes.into(),
             content_type: None,
         })
     }
 
     /// Set the MIME type sent with the multipart file part.
+    ///
+    /// # Errors
+    /// Rejects blank values. Multipart construction validates the MIME syntax.
     pub fn with_content_type(mut self, content_type: impl Into<String>) -> Result<Self> {
         let content_type = content_type.into();
         if content_type.trim().is_empty() {
@@ -60,8 +96,11 @@ impl FileUpload {
     }
 
     pub(crate) fn to_part(&self) -> Result<reqwest::multipart::Part> {
-        let part =
-            reqwest::multipart::Part::bytes(self.bytes.clone()).file_name(self.filename.clone());
+        let part = reqwest::multipart::Part::stream_with_length(
+            self.bytes.clone(),
+            self.bytes.len() as u64,
+        )
+        .file_name(self.filename.clone());
         match &self.content_type {
             Some(content_type) => part
                 .mime_str(content_type)
@@ -158,8 +197,19 @@ impl FileDownloadStream {
     }
 
     /// Read the next response chunk. `None` indicates end-of-stream.
+    ///
+    /// # Errors
+    /// Propagates stream read errors as for [`Self::next_bytes`].
     pub async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
-        Ok(self.response.chunk().await?.map(|chunk| chunk.to_vec()))
+        Ok(self.next_bytes().await?.map(|chunk| chunk.to_vec()))
+    }
+
+    /// Read the next chunk without copying it. Returns None at end of stream.
+    ///
+    /// # Errors
+    /// Returns a transport error if reading the next chunk fails or times out.
+    pub async fn next_bytes(&mut self) -> Result<Option<bytes::Bytes>> {
+        Ok(self.response.chunk().await?)
     }
 
     /// Response `Content-Type`, if Fleet supplied one.
@@ -288,6 +338,7 @@ pub enum OrderDirection {
 
 /// Common query parameters for list endpoints
 #[derive(Debug, Default, Clone)]
+#[must_use]
 pub struct ListQueryParams {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -334,13 +385,32 @@ impl ListQueryParams {
             params.push(("order_key".to_string(), order_key.clone()));
         }
         if let Some(order_direction) = self.order_direction {
-            let direction = match order_direction {
-                OrderDirection::Asc => "asc",
-                OrderDirection::Desc => "desc",
-            };
-            params.push(("order_direction".to_string(), direction.to_string()));
+            params.push(("order_direction".into(), order_direction.to_string()));
         }
 
         params
+    }
+}
+
+#[cfg(test)]
+mod targeting_tests {
+    use super::*;
+
+    #[test]
+    fn label_modes_are_mutually_exclusive() {
+        let labels = ["test".to_owned()];
+        for mask in 0_u8..8 {
+            let group = |bit| {
+                if mask & bit == 0 {
+                    &labels[..0]
+                } else {
+                    &labels[..]
+                }
+            };
+            assert_eq!(
+                validate_label_targeting(group(1), group(2), group(4)).is_ok(),
+                mask.count_ones() <= 1
+            );
+        }
     }
 }

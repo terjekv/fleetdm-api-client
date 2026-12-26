@@ -29,6 +29,9 @@ impl<'a> CarvesEndpoint<'a> {
     pub async fn get_block(&self, carve_id: u64, block_id: u64) -> Result<GetCarveBlockResponse> {
         let path = paths::carve_block(carve_id, block_id);
         let request = self.client.request(reqwest::Method::GET, &path)?;
-        crate::http::send_request(request, self.client.retry_policy()).await
+        let mut block: GetCarveBlockResponse =
+            crate::http::send_request(request, self.client.retry_policy()).await?;
+        block.block_id = block_id;
+        Ok(block)
     }
 }

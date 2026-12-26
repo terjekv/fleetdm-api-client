@@ -11,22 +11,10 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
-#[derive(Clone, Serialize, Deserialize)]
-struct LiveFixture {
-    token: String,
-    run_id: String,
-    host_id: u64,
-    original_fleet_id: u64,
-    fleet_id: Option<u64>,
-    report_id: u64,
-    label_id: u64,
-    policy_id: u64,
-    script_id: u64,
-    user_id: u64,
-}
-
+#[derive(Serialize, Deserialize)]
 struct PendingFixture {
     token: String,
+    user_password: String,
     run_id: String,
     host_id: u64,
     original_fleet_id: u64,
@@ -38,21 +26,12 @@ struct PendingFixture {
     user_id: Option<u64>,
 }
 
-impl PendingFixture {
-    fn complete(self) -> Result<LiveFixture, Box<dyn std::error::Error>> {
-        Ok(LiveFixture {
-            token: self.token,
-            run_id: self.run_id,
-            host_id: self.host_id,
-            original_fleet_id: self.original_fleet_id,
-            fleet_id: self.fleet_id,
-            report_id: self.report_id.ok_or("report fixture was not created")?,
-            label_id: self.label_id.ok_or("label fixture was not created")?,
-            policy_id: self.policy_id.ok_or("policy fixture was not created")?,
-            script_id: self.script_id.ok_or("script fixture was not created")?,
-            user_id: self.user_id.ok_or("user fixture was not created")?,
-        })
-    }
+fn write_manifest(path: &Path, value: &impl Serialize) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = path.parent().ok_or("missing manifest directory")?;
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer(&mut temporary, value)?;
+    temporary.persist_noclobber(path)?;
+    Ok(())
 }
 
 async fn client() -> Result<FleetClient, Box<dyn std::error::Error>> {
@@ -66,7 +45,7 @@ async fn client() -> Result<FleetClient, Box<dyn std::error::Error>> {
         .build())
 }
 
-async fn setup(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+async fn setup(path: &Path, preview: bool) -> Result<(), Box<dyn std::error::Error>> {
     let client = client().await?;
     let hosts = client.hosts().list().per_page(1).send().await?;
     let host = hosts
@@ -78,8 +57,11 @@ async fn setup(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         std::process::id(),
         chrono::Utc::now().timestamp_millis()
     );
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(|_| "could not generate fixture password")?;
     let mut fixture = PendingFixture {
         token: client.token().to_string(),
+        user_password: format!("Fixture-{:032x}-Aa1!", u128::from_ne_bytes(random)),
         run_id: run_id.clone(),
         host_id: host.id(),
         original_fleet_id: host.team_id().unwrap_or(0),
@@ -157,7 +139,7 @@ async fn setup(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 .create(CreateUserRequest {
                     name: format!("Live Fixture {run_id}"),
                     email: format!("{run_id}@example.test"),
-                    password: Some(format!("Fleet-{run_id}-A1!")),
+                    password: Some(fixture.user_password.clone()),
                     global_role: Some("observer".to_string()),
                     sso_enabled: Some(false),
                     api_only: Some(false),
@@ -168,113 +150,107 @@ async fn setup(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 .id(),
         );
 
-        match client
-            .fleets()
-            .create(CreateFleetRequest {
-                name: format!("{run_id}-fleet"),
-            })
-            .await
-        {
-            Ok(created) => {
-                let fleet_id = created.fleet().id();
-                fixture.fleet_id = Some(fleet_id);
-                client
-                    .hosts()
-                    .transfer(fleet_id, vec![fixture.host_id])
-                    .await?;
+        if preview {
+            match client
+                .fleets()
+                .create(CreateFleetRequest {
+                    name: format!("{run_id}-fleet"),
+                })
+                .await
+            {
+                Ok(created) => {
+                    let fleet_id = created.fleet().id();
+                    fixture.fleet_id = Some(fleet_id);
+                    client
+                        .hosts()
+                        .transfer(fleet_id, vec![fixture.host_id])
+                        .await?;
+                }
+                Err(FleetError::PremiumRequired { .. }) => {}
+                Err(error) => return Err(error.into()),
             }
-            Err(FleetError::PremiumRequired { .. }) => {}
-            Err(error) => return Err(error.into()),
         }
-
-        Ok(())
+        write_manifest(path, &fixture)
     }
     .await;
 
     if let Err(error) = result {
-        cleanup_pending(&client, &fixture).await;
+        cleanup_pending(&client, &fixture).await?;
         return Err(error);
     }
 
-    let fixture = fixture.complete()?;
-    fs::write(path, serde_json::to_vec_pretty(&fixture)?)?;
     println!(
         "seeded live fixture {} (fleet: {})",
         fixture.run_id,
-        fixture.fleet_id.map_or_else(
-            || "unavailable without Premium".to_string(),
-            |id| id.to_string()
-        )
+        fixture
+            .fleet_id
+            .map_or_else(|| "not created".to_string(), |id| id.to_string())
     );
     Ok(())
 }
 
-async fn cleanup_pending(client: &FleetClient, fixture: &PendingFixture) {
-    if fixture.fleet_id.is_some() {
-        cleanup_result(
-            "restore fixture host",
-            client
-                .hosts()
-                .transfer(fixture.original_fleet_id, vec![fixture.host_id])
-                .await,
-        );
-    }
+async fn cleanup_pending(
+    client: &FleetClient,
+    fixture: &PendingFixture,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut failures = Vec::new();
     if let Some(id) = fixture.fleet_id {
-        cleanup_result("delete fixture fleet", client.fleets().delete(id).await);
+        if client
+            .hosts()
+            .transfer(fixture.original_fleet_id, vec![fixture.host_id])
+            .await
+            .is_err()
+        {
+            failures.push(format!("restore host {} from fleet {id}", fixture.host_id));
+        } else if client.fleets().delete(id).await.is_err() {
+            failures.push(format!("delete fleet {id}"));
+        }
     }
-    if let Some(id) = fixture.user_id {
-        cleanup_result("delete fixture user", client.users().delete(id).await);
+    if let Some(id) = fixture.user_id
+        && client.users().delete(id).await.is_err()
+    {
+        failures.push(format!("delete user {id}"));
     }
-    if let Some(id) = fixture.script_id {
-        cleanup_result("delete fixture script", client.scripts().delete(id).await);
+    if let Some(id) = fixture.script_id
+        && client.scripts().delete(id).await.is_err()
+    {
+        failures.push(format!("delete script {id}"));
     }
-    if let Some(id) = fixture.policy_id {
-        cleanup_result("delete fixture policy", client.policies().delete(id).await);
+    if let Some(id) = fixture.policy_id
+        && client.policies().delete(id).await.is_err()
+    {
+        failures.push(format!("delete policy {id}"));
     }
-    if let Some(id) = fixture.report_id {
-        cleanup_result("delete fixture report", client.reports().delete(id).await);
+    if let Some(id) = fixture.report_id
+        && client.reports().delete(id).await.is_err()
+    {
+        failures.push(format!("delete report {id}"));
     }
-    if let Some(id) = fixture.label_id {
-        cleanup_result("delete fixture label", client.labels().delete(id).await);
+    if let Some(id) = fixture.label_id
+        && client.labels().delete(id).await.is_err()
+    {
+        failures.push(format!("delete label {id}"));
     }
-}
-
-fn cleanup_result<T>(operation: &str, result: fleetdm_api_client::Result<T>) {
-    if let Err(error) = result {
-        eprintln!("warning: could not {operation}: {error}");
+    if !failures.is_empty() {
+        return Err(format!("fixture cleanup failed to {}", failures.join(", ")).into());
     }
+    Ok(())
 }
 
 async fn cleanup(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let fixture: LiveFixture = serde_json::from_slice(&fs::read(path)?)?;
-    let url = env::var("FLEET_URL")?;
-    let client = FleetClient::builder(url)?
+    let fixture: PendingFixture = serde_json::from_slice(&fs::read(path)?)?;
+    let client = FleetClient::builder(env::var("FLEET_URL")?)?
         .with_retry_policy(RetryPolicy::aggressive())
-        .with_token(fixture.token.clone())?
+        .with_token(&fixture.token)?
         .build();
-    let pending = PendingFixture {
-        token: fixture.token.clone(),
-        run_id: fixture.run_id.clone(),
-        host_id: fixture.host_id,
-        original_fleet_id: fixture.original_fleet_id,
-        fleet_id: fixture.fleet_id,
-        report_id: Some(fixture.report_id),
-        label_id: Some(fixture.label_id),
-        policy_id: Some(fixture.policy_id),
-        script_id: Some(fixture.script_id),
-        user_id: Some(fixture.user_id),
-    };
-    cleanup_pending(&client, &pending).await;
+    cleanup_pending(&client, &fixture).await?;
     println!("cleaned live fixture {}", fixture.run_id);
     Ok(())
 }
 
 async fn authenticate(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let client = client().await?;
-    fs::write(
-        path,
-        serde_json::to_vec(&serde_json::json!({ "token": client.token() }))?,
-    )?;
+    write_manifest(path, &serde_json::json!({ "token": client.token() }))?;
     println!("wrote shared live-test token");
     Ok(())
 }
@@ -290,9 +266,67 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("unexpected extra arguments".into());
     }
     match command.as_str() {
-        "setup" => setup(Path::new(&path)).await,
+        "setup" => setup(Path::new(&path), true).await,
+        "setup-external" => setup(Path::new(&path), false).await,
         "cleanup" => cleanup(Path::new(&path)).await,
         "authenticate" => authenticate(Path::new(&path)).await,
         _ => Err(format!("unknown command: {command}").into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
+    #[test]
+    fn failed_publish_preserves_existing_manifest_and_leaves_no_temporary_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("fixture.json");
+        write_manifest(&file, &"original").unwrap();
+        assert!(write_manifest(&file, &"replacement").is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), r#""original""#);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn failed_restore_keeps_the_fleet_but_continues_independent_cleanup() {
+        let server = MockServer::start().await;
+        let client = FleetClient::builder(server.uri())
+            .unwrap()
+            .with_token("fixture")
+            .unwrap()
+            .build();
+        Mock::given(method("POST"))
+            .and(path("/api/v1/fleet/hosts/transfer"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/v1/fleet/users/3"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let fixture = PendingFixture {
+            token: String::new(),
+            user_password: String::new(),
+            run_id: "test".into(),
+            host_id: 1,
+            original_fleet_id: 0,
+            fleet_id: Some(2),
+            user_id: Some(3),
+            report_id: None,
+            label_id: None,
+            policy_id: None,
+            script_id: None,
+        };
+        let err = cleanup_pending(&client, &fixture).await.unwrap_err();
+        assert!(err.to_string().contains("restore host 1"));
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 }

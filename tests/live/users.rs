@@ -189,7 +189,10 @@ async fn delete_user() -> Result<()> {
     client.users().delete(created.user().id()).await?;
 
     let get_result = client.users().get(created.user().id()).await;
-    assert!(get_result.is_err(), "getting deleted user should fail");
+    assert!(matches!(
+        get_result,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
 
     Ok(())
 }

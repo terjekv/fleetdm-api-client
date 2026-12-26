@@ -3,7 +3,7 @@ all-features = true
 
 [advisories]
 ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "Retain chrono's public timestamp types for 0.0.3. Revisit this maintenance advisory before the next release." },
+    { id = "RUSTSEC-2026-0543", reason = "Keep public chrono timestamps until a breaking release. Library builds disable chrono's clock and other default features." },
 ]
 
 [licenses]
@@ -19,7 +19,7 @@ allow = [
 confidence-threshold = 0.8
 exceptions = [
     # The bundled legacy decoders carry BSD-2-Clause, now declared in the crate metadata.
-    { crate = "zstd-sys@2.2.0", allow = ["BSD-2-Clause"] },
+    { crate = "zstd-sys@2.2.1", allow = ["BSD-2-Clause"] },
 ]
 
 [bans]

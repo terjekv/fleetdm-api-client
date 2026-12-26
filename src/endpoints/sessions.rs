@@ -13,6 +13,10 @@ impl<'a> SessionsEndpoint<'a> {
     }
 
     /// Delete a session by ID
+    ///
+    /// # Errors
+    /// Fleet may report a missing session or deny access. Verify the session state
+    /// after a timeout before repeating the deletion.
     pub async fn delete(&self, id: u64) -> Result<DeleteSessionResponse> {
         let path = paths::session(id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;

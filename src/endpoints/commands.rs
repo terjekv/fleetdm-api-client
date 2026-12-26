@@ -13,25 +13,61 @@ impl<'a> CommandsEndpoint<'a> {
         Self { client }
     }
 
-    /// Run an MDM command on one or more hosts
+    /// Queue a platform payload for host UUIDs. Supply raw XML or JSON bytes.
+    /// Fleet expects standard Base64 and limits the complete JSON body to 2 MiB.
+    /// Check the receipt for failed targets before polling [Self::command_results].
     ///
-    /// # Arguments
-    /// * `command` - The MDM command to run (e.g., "DeviceLock", "EraseDevice", "RestartDevice")
-    /// * `host_ids` - List of host IDs to run the command on
+    /// # Errors
+    /// Empty targets, blank identifiers and oversized inputs fail before sending.
+    /// A timeout can occur after acceptance. Check command history before retrying.
+    pub async fn enqueue(&self, payload: &[u8], host_uuids: &[String]) -> Result<CommandReceipt> {
+        use base64::Engine;
+        const LIMIT: usize = 2 * 1024 * 1024;
+        if payload.is_empty()
+            || host_uuids.is_empty()
+            || host_uuids.iter().any(|id| id.trim().is_empty())
+        {
+            return Err(crate::FleetError::Validation(
+                "command payload and host UUIDs are required".into(),
+            ));
+        }
+        if payload.len() > LIMIT * 3 / 4 {
+            return Err(crate::FleetError::Validation(
+                "MDM command exceeds 2 MiB".into(),
+            ));
+        }
+        let body = serde_json::to_vec(&EnqueueCommand {
+            command: base64::engine::general_purpose::STANDARD.encode(payload),
+            host_uuids,
+        })?;
+        if body.len() > LIMIT {
+            return Err(crate::FleetError::Validation(
+                "MDM command exceeds 2 MiB".into(),
+            ));
+        }
+        let request = self
+            .client
+            .request(reqwest::Method::POST, paths::COMMANDS_RUN)?
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body);
+        let receipt: CommandReceipt =
+            crate::http::send_request(request, self.client.retry_policy()).await?;
+        if receipt.command_uuid().is_none_or(|id| id.trim().is_empty())
+            && receipt.failed_uuids().is_empty()
+        {
+            return Err(crate::FleetError::Serialization(
+                "command response omitted both the command UUID and failed targets".into(),
+            ));
+        }
+        Ok(receipt)
+    }
+
+    /// Legacy numeric-ID request. Use [Self::enqueue] for Fleet's UUID-based API.
     ///
-    /// # Example
-    /// ```no_run
-    /// # use fleetdm_api_client::FleetClient;
-    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let client = FleetClient::builder("https://fleet.example.com")?
-    ///     .with_token("token")?
-    ///     .build();
-    ///
-    /// let result = client.commands().run("RestartDevice", vec![1, 2, 3]).await?;
-    /// println!("Command UUID: {}", result.command_uuid());
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// # Errors
+    /// Rejects blank commands and empty target lists. Current Fleet can reject the
+    /// numeric-ID format.
+    #[deprecated(note = "use enqueue with a raw payload and host UUIDs")]
     pub async fn run(
         &self,
         command: impl Into<String>,
@@ -56,33 +92,29 @@ impl<'a> CommandsEndpoint<'a> {
         crate::http::send_request(request, self.client.retry_policy()).await
     }
 
-    /// Get the results of an MDM command
+    /// Retrieve device results including host UUIDs and Base64-encoded data.
     ///
-    /// # Arguments
-    /// * `command_uuid` - The UUID of the command to get results for
+    /// # Errors
+    /// A blank UUID fails locally. Transport and API failures are propagated.
+    pub async fn command_results(&self, command_uuid: &str) -> Result<MdmCommands> {
+        self.fetch_results(command_uuid).await
+    }
+
+    /// Legacy projection. Use [Self::command_results] to retain host UUIDs.
     ///
-    /// # Example
-    /// ```no_run
-    /// # use fleetdm_api_client::FleetClient;
-    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let client = FleetClient::builder("https://fleet.example.com")?
-    ///     .with_token("token")?
-    ///     .build();
-    ///
-    /// let results = client.commands().results("command-uuid-here").await?;
-    /// for result in results.results() {
-    ///     println!("{}: {}", result.hostname(), result.status());
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// # Errors
+    /// See [`Self::command_results`].
     pub async fn results(&self, command_uuid: impl AsRef<str>) -> Result<CommandResultsResponse> {
-        if command_uuid.as_ref().trim().is_empty() {
+        self.fetch_results(command_uuid.as_ref()).await
+    }
+
+    async fn fetch_results<T: serde::de::DeserializeOwned>(&self, command_uuid: &str) -> Result<T> {
+        if command_uuid.trim().is_empty() {
             return Err(crate::FleetError::Validation(
                 "command UUID must not be empty".into(),
             ));
         }
-        let params = [("command_uuid", command_uuid.as_ref())];
+        let params = [("command_uuid", command_uuid)];
         let path = crate::http::append_query(&paths::command_results(), Some(&params));
         let request = self.client.request(reqwest::Method::GET, &path)?;
         crate::http::send_request(request, self.client.retry_policy()).await
@@ -100,10 +132,10 @@ impl<'a> CommandsEndpoint<'a> {
     ///
     /// let commands = client.commands().list()
     ///     .per_page(10)
-    ///     .request_type("RestartDevice")
-    ///     .send()
+    ///     .host_identifier("host.example.test")
+    ///     .send_detailed()
     ///     .await?;
-    /// for cmd in commands.commands() {
+    /// for cmd in commands.results() {
     ///     println!("{}: {} on {}", cmd.command_uuid(), cmd.request_type(), cmd.hostname());
     /// }
     /// # Ok(())
@@ -125,6 +157,7 @@ impl<'a> CommandsEndpoint<'a> {
 }
 
 /// Builder for constructing list commands queries
+#[must_use]
 pub struct ListCommandsBuilder<'a> {
     client: &'a FleetClient,
     page: Option<u32>,
@@ -181,40 +214,52 @@ impl<'a> ListCommandsBuilder<'a> {
         self
     }
 
-    /// Execute the list commands query
+    /// Execute the list query retaining each device's UUID and command status.
+    ///
+    /// # Errors
+    /// Invalid pagination and command status without a host fail before sending.
+    pub async fn send_detailed(self) -> Result<MdmCommands> {
+        self.fetch().await
+    }
+
+    /// Legacy projection. Prefer [Self::send_detailed] on UUID-based servers.
+    ///
+    /// # Errors
+    /// See [`Self::send_detailed`] for filter validation.
     pub async fn send(self) -> Result<ListCommandsResponse> {
+        self.fetch().await
+    }
+
+    async fn fetch<T: serde::de::DeserializeOwned>(self) -> Result<T> {
+        if self
+            .host_identifier
+            .as_ref()
+            .is_some_and(|id| id.trim().is_empty())
+            || (self.command_status.is_some() && self.host_identifier.is_none())
+        {
+            return Err(crate::FleetError::Validation(
+                "command_status requires a nonempty host_identifier".into(),
+            ));
+        }
         crate::models::common::validate_list_options(
             self.per_page,
             self.order_key.is_some(),
             self.order_direction.is_some(),
             self.after.is_some(),
         )?;
-        let mut query_params = vec![];
-
-        if let Some(page) = self.page {
-            query_params.push(("page".to_string(), page.to_string()));
-        }
-        if let Some(per_page) = self.per_page {
-            query_params.push(("per_page".to_string(), per_page.to_string()));
-        }
-        if let Some(ref order_key) = self.order_key {
-            query_params.push(("order_key".to_string(), order_key.clone()));
-        }
-        if let Some(ref order_direction) = self.order_direction {
-            query_params.push(("order_direction".to_string(), order_direction.clone()));
-        }
-        if let Some(ref host_identifier) = self.host_identifier {
-            query_params.push(("host_identifier".to_string(), host_identifier.clone()));
-        }
-        if let Some(ref request_type) = self.request_type {
-            query_params.push(("request_type".to_string(), request_type.clone()));
-        }
-        if let Some(ref command_status) = self.command_status {
-            query_params.push(("command_status".to_string(), command_status.clone()));
-        }
-        if let Some(ref after) = self.after {
-            query_params.push(("after".to_string(), after.clone()));
-        }
+        let query_params: Vec<_> = [
+            ("page", self.page.map(|p| p.to_string())),
+            ("per_page", self.per_page.map(|p| p.to_string())),
+            ("order_key", self.order_key),
+            ("order_direction", self.order_direction),
+            ("host_identifier", self.host_identifier),
+            ("request_type", self.request_type),
+            ("command_status", self.command_status),
+            ("after", self.after),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|v| (key, v)))
+        .collect();
 
         let path = crate::http::append_query_params(paths::COMMANDS, &query_params);
 

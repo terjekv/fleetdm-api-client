@@ -1,13 +1,6 @@
+use crate::models::common::deserialize_null_default;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-
-fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de> + Default,
-{
-    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -573,17 +566,64 @@ impl WindowsUpdates {
     }
 }
 
+/// A profile may be a path string or a labelled profile specification.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CustomProfile {
+    /// Legacy path without targeting metadata.
+    Path(String),
+    /// Profile path and targeting labels.
+    Profile {
+        /// Profile source path.
+        #[serde(alias = "paths")]
+        path: String,
+        /// Optional label restrictions.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        labels: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(from = "Vec<CustomProfile>")]
+struct CustomProfiles {
+    profiles: Vec<CustomProfile>,
+    #[serde(skip)]
+    paths: Vec<String>,
+}
+
+impl Serialize for CustomProfiles {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.profiles.serialize(serializer)
+    }
+}
+
+impl From<Vec<CustomProfile>> for CustomProfiles {
+    fn from(profiles: Vec<CustomProfile>) -> Self {
+        let paths = profiles
+            .iter()
+            .map(|profile| match profile {
+                CustomProfile::Path(path) | CustomProfile::Profile { path, .. } => path.clone(),
+            })
+            .collect();
+        Self { profiles, paths }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MacOsSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
-    custom_settings: Option<Vec<String>>,
+    custom_settings: Option<CustomProfiles>,
     #[serde(skip_serializing_if = "Option::is_none")]
     enable_disk_encryption: Option<bool>,
 }
 
 impl MacOsSettings {
     pub fn custom_settings(&self) -> Option<&[String]> {
-        self.custom_settings.as_deref()
+        self.custom_settings.as_ref().map(|p| p.paths.as_slice())
+    }
+    /// Custom profiles including label targeting information.
+    pub fn profiles(&self) -> Option<&[CustomProfile]> {
+        self.custom_settings.as_ref().map(|p| p.profiles.as_slice())
     }
     pub fn enable_disk_encryption(&self) -> Option<bool> {
         self.enable_disk_encryption
@@ -593,12 +633,16 @@ impl MacOsSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowsSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
-    custom_settings: Option<Vec<String>>,
+    custom_settings: Option<CustomProfiles>,
 }
 
 impl WindowsSettings {
     pub fn custom_settings(&self) -> Option<&[String]> {
-        self.custom_settings.as_deref()
+        self.custom_settings.as_ref().map(|p| p.paths.as_slice())
+    }
+    /// Custom profiles including label targeting information.
+    pub fn profiles(&self) -> Option<&[CustomProfile]> {
+        self.custom_settings.as_ref().map(|p| p.profiles.as_slice())
     }
 }
 
@@ -785,10 +829,53 @@ impl EnrollSecret {
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct EnrollUpdate<'a> {
+    pub spec: &'a ModifyEnrollSecretsRequest,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct EnrollRead {
+    #[serde(deserialize_with = "deserialize_null_default")]
+    secrets: Vec<EnrollSecret>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum EnrollEnvelope {
+    Nested { spec: EnrollRead },
+    Flat(EnrollRead),
+}
+
+impl From<EnrollEnvelope> for EnrollSecretsResponse {
+    fn from(value: EnrollEnvelope) -> Self {
+        let (EnrollEnvelope::Nested { spec } | EnrollEnvelope::Flat(spec)) = value;
+        Self {
+            secrets: Some(spec.secrets),
+        }
+    }
+}
+
+/// Global secrets, or an empty acknowledgement following a replacement.
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(from = "EnrollAcknowledgement")]
 pub struct EnrollSecretsResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     secrets: Option<Vec<EnrollSecret>>,
+}
+
+#[derive(Deserialize)]
+struct EnrollAcknowledgement {
+    spec: Option<EnrollRead>,
+    secrets: Option<Vec<EnrollSecret>>,
+}
+
+impl From<EnrollAcknowledgement> for EnrollSecretsResponse {
+    fn from(response: EnrollAcknowledgement) -> Self {
+        Self {
+            secrets: response.spec.map(|spec| spec.secrets).or(response.secrets),
+        }
+    }
 }
 
 impl EnrollSecretsResponse {

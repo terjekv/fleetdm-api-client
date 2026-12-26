@@ -17,8 +17,16 @@ impl<'a> CertificatesEndpoint<'a> {
         Self { client }
     }
 
-    /// Get the current MDM Apple certificate
+    /// Historical name for [Self::certificate_chain].
     pub async fn get_mdm_apple(&self) -> Result<Certificate> {
+        self.certificate_chain().await
+    }
+
+    /// Read the public certificate chain from GET /api/v1/fleet/config/certificate.
+    ///
+    /// # Errors
+    /// Returns an error on transport, HTTP or certificate response decoding failures.
+    pub async fn certificate_chain(&self) -> Result<Certificate> {
         let request = self
             .client
             .request(reqwest::Method::GET, paths::CERTIFICATE)?;
@@ -69,6 +77,9 @@ impl<'a> CertificatesEndpoint<'a> {
     }
 
     /// Delete certificate authority
+    ///
+    /// # Errors
+    /// Check the configured authorities after a timeout before repeating a deletion.
     pub async fn delete_ca(&self, id: u64) -> Result<()> {
         let request = self
             .client
@@ -106,6 +117,10 @@ impl<'a> CertificatesEndpoint<'a> {
     }
 
     /// Delete certificate template
+    ///
+    /// # Errors
+    /// Fleet can reject deletion or report a missing certificate. Verify the
+    /// certificate list after a timeout.
     pub async fn delete_certificate(&self, id: u64) -> Result<()> {
         let request = self
             .client

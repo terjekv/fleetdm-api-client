@@ -49,22 +49,29 @@ case "$url" in
   https://github.com/fleetdm/fleet/releases/download/*/*.tar.gz)
     cp "$LIVE_TEST_ROOT/fleetctl.tar.gz" "$output"
     ;;
-  http://localhost:1337/api/v1/fleet/version) printf '200' ;;
+  https://fleet.example.invalid/api/v1/fleet/version|http://localhost:1337/api/v1/fleet/version) printf '200' ;;
   *) echo "unexpected URL: $url" >&2; exit 1 ;;
 esac
 EOF
 cat >"$test_root/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$1" == test ]]; then
+  [[ -n "${FLEET_FIXTURE_FILE:-}" || -z "${FLEET_FIXTURE_FILE+x}" ]] || exit 2
+  printf '%s %s %s\n' "$6" "${!#}" "${FLEET_TOKEN_FILE:+token}" >>"$LIVE_TEST_ROOT/cargo-calls"
+else
+  echo "$8" >>"$LIVE_TEST_ROOT/cargo-calls"
+fi
 exit 0
 EOF
 chmod +x "$test_root/bin/curl" "$test_root/bin/cargo"
 
 run_preview() {
+  : >"$test_root/cargo-calls"
   : >"$test_root/curl-calls"
   : >"$test_root/fleetctl-calls"
   PATH="$test_root/bin:$PATH" \
     LIVE_TEST_ROOT="$test_root" LIVE_TEST_CHECKSUM="$checksum" \
-    FLEET_URL="http://localhost:1337" FLEET_EMAIL="admin@example.com" \
+    FLEET_URL="${test_url-http://localhost:1337}" FLEET_EMAIL="admin@example.com" \
     FLEET_PASSWORD="test-password" FLEET_PREVIEW_TAG="" \
     FLEET_PREVIEW_LICENSE_KEY="" FLEET_TEST_FILTER="" \
     "$script_dir/live-test.sh" --smoke "$@" >"$test_root/output" 2>&1
@@ -97,6 +104,23 @@ for tag in '' latest main; do
   grep -Fxq "$expected" "$test_root/fleetctl-calls" ||
     fail "${tag:-default} used unexpected preview arguments"
 done
+
+reject_preview() {
+  if run_preview "$@"; then fail "accepted unsafe arguments"; fi
+  [[ ! -s "$test_root/curl-calls" && ! -s "$test_root/cargo-calls" && ! -s "$test_root/fleetctl-calls" ]] ||
+    fail "unsafe run started"
+}
+reject_preview --fleet-url=https://fleet.example.invalid
+test_url=https://fleet.example.invalid
+reject_preview
+reject_preview --external --allow-destructive
+reject_preview --external --password=
+reject_preview --external --fleet-url=http://fleet.example.invalid
+run_preview --external || fail "external smoke failed"
+[[ $(head -1 "$test_root/cargo-calls") == authenticate ]] || fail "unexpected external setup"
+[[ $(grep -c '^live::.* --exact token$' "$test_root/cargo-calls") -eq 10 ]] || fail "wrong smoke filters"
+[[ $(wc -l <"$test_root/cargo-calls") -eq 11 ]] || fail "unexpected external commands"
+unset test_url
 
 checksum=invalid
 if run_preview --tag=v4.87.0; then

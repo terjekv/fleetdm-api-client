@@ -514,6 +514,7 @@ impl DeleteHostResponse {
 
 /// Query parameters for listing hosts
 #[derive(Debug, Default, Clone)]
+#[must_use]
 pub struct ListHostsQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -604,11 +605,7 @@ impl ListHostsQuery {
             params.push(("order_key".to_string(), order_key.as_str().to_string()));
         }
         if let Some(order_direction) = self.order_direction {
-            let direction = match order_direction {
-                OrderDirection::Asc => "asc",
-                OrderDirection::Desc => "desc",
-            };
-            params.push(("order_direction".to_string(), direction.to_string()));
+            params.push(("order_direction".into(), order_direction.to_string()));
         }
         if let Some(status) = self.status {
             let status_str = match status {
@@ -732,45 +729,95 @@ impl HostSummaryResponse {
 
 // MDM Action Responses
 
-/// Response from locking a host
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LockHostResponse {
-    host_id: u64,
-}
-
-impl LockHostResponse {
-    pub fn host_id(&self) -> u64 {
-        self.host_id
-    }
-}
-
-/// Request to unlock a host
+/// Legacy request for servers accepting a PIN in the unlock request.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct UnlockHostRequest {
     pub pin: String,
 }
 
-/// Response from unlocking a host
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UnlockHostResponse {
-    host_id: u64,
+/// Fleet may omit the host ID when acknowledging a device action.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct DeviceAction {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unlock_pin: Option<String>,
 }
 
-impl UnlockHostResponse {
-    pub fn host_id(&self) -> u64 {
-        self.host_id
+impl DeviceAction {
+    pub(crate) fn for_host(mut self, id: u64) -> crate::Result<Self> {
+        if self.host_id.is_none()
+            && self.device_status.is_none()
+            && self.pending_action.is_none()
+            && self.unlock_pin.is_none()
+        {
+            return Err(crate::FleetError::Serialization(
+                "empty device action response".into(),
+            ));
+        }
+        if self.host_id.is_some_and(|actual| actual != id) {
+            return Err(crate::FleetError::Serialization(
+                "device action returned a different host ID".into(),
+            ));
+        }
+        self.host_id = Some(id);
+        Ok(self)
     }
 }
 
-/// Response from wiping a host
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WipeHostResponse {
-    host_id: u64,
+impl std::fmt::Debug for DeviceAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceAction")
+            .field("host_id", &self.host_id)
+            .field("device_status", &self.device_status)
+            .field("pending_action", &self.pending_action)
+            .finish_non_exhaustive()
+    }
 }
 
-impl WipeHostResponse {
-    pub fn host_id(&self) -> u64 {
-        self.host_id
+macro_rules! device_action_response {
+    ($name:ident) => {
+        /// An acknowledgement. Read the host to check whether the action completed.
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub(crate) DeviceAction);
+
+        impl $name {
+            /// The endpoint fills this from the request when omitted by Fleet.
+            /// A standalone deserialization with no request context returns zero.
+            pub fn host_id(&self) -> u64 {
+                self.0.host_id.unwrap_or_default()
+            }
+            /// Current device state when the server accepted the request.
+            pub fn device_status(&self) -> Option<&str> {
+                self.0.device_status.as_deref()
+            }
+            /// Device operation still pending.
+            pub fn pending_action(&self) -> Option<&str> {
+                self.0.pending_action.as_deref()
+            }
+        }
+    };
+}
+
+device_action_response!(LockHostResponse);
+device_action_response!(UnlockHostResponse);
+device_action_response!(WipeHostResponse);
+
+impl LockHostResponse {
+    /// Recovery PIN, when returned. Keep this value secret.
+    pub fn unlock_pin(&self) -> Option<&str> {
+        self.0.unlock_pin.as_deref()
+    }
+}
+impl UnlockHostResponse {
+    /// PIN for manual unlocking on macOS. Keep this value secret.
+    pub fn unlock_pin(&self) -> Option<&str> {
+        self.0.unlock_pin.as_deref()
     }
 }
 

@@ -282,53 +282,6 @@ async fn host_summary() -> Result<()> {
 }
 
 #[tokio::test]
-async fn host_mdm_lock_unlock_wipe() -> Result<()> {
-    let client: FleetClient = live_client!();
-
-    // Get a host to test MDM actions on
-    let hosts = client.hosts().list().per_page(1).send().await?;
-    assert!(!hosts.hosts().is_empty(), "need at least one host");
-
-    let host_id = hosts.hosts()[0].id();
-
-    // Test lock command (this will fail if MDM is not enrolled or not supported)
-    let lock_result = client.hosts().lock(host_id).await;
-    match lock_result {
-        Ok(response) => {
-            assert_eq!(response.host_id(), host_id);
-        }
-        Err(error) if crate::live::common::is_optional_feature_error(&error) => {
-            // It's ok if lock command not available or host not MDM enrolled
-        }
-        Err(error) => return Err(error),
-    }
-
-    // Test unlock command (requires a PIN)
-    let unlock_result = client
-        .hosts()
-        .unlock(
-            host_id,
-            fleetdm_api_client::models::host::UnlockHostRequest {
-                pin: "000000".to_string(),
-            },
-        )
-        .await;
-    match unlock_result {
-        Ok(response) => {
-            assert_eq!(response.host_id(), host_id);
-        }
-        Err(error) if crate::live::common::is_optional_feature_error(&error) => {
-            // It's ok if unlock command not available or host not MDM enrolled
-        }
-        Err(error) => return Err(error),
-    }
-
-    // We DO NOT test wipe as it would erase the device
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn host_refetch() -> Result<()> {
     let client: FleetClient = live_client!();
 

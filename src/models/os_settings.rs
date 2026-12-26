@@ -78,20 +78,11 @@ impl CreateConfigurationProfileRequest {
                 "configuration profile must be a .mobileconfig, .json, or .xml file".into(),
             ));
         }
-        if [
-            !self.labels_include_all.is_empty(),
-            !self.labels_include_any.is_empty(),
-            !self.labels_exclude_any.is_empty(),
-        ]
-        .into_iter()
-        .filter(|used| *used)
-        .count()
-            > 1
-        {
-            return Err(FleetError::Validation(
-                "configuration profile label targeting modes are mutually exclusive".into(),
-            ));
-        }
+        crate::models::common::validate_label_targeting(
+            &self.labels_include_all,
+            &self.labels_include_any,
+            &self.labels_exclude_any,
+        )?;
         Ok(())
     }
 }
@@ -123,20 +114,11 @@ impl BatchConfigurationProfile {
     }
 
     fn validate(&self) -> Result<()> {
-        if [
-            !self.labels_include_all.is_empty(),
-            !self.labels_include_any.is_empty(),
-            !self.labels_exclude_any.is_empty(),
-        ]
-        .into_iter()
-        .filter(|used| *used)
-        .count()
-            > 1
-        {
-            return Err(FleetError::Validation(
-                "configuration profile label targeting modes are mutually exclusive".into(),
-            ));
-        }
+        crate::models::common::validate_label_targeting(
+            &self.labels_include_all,
+            &self.labels_include_any,
+            &self.labels_exclude_any,
+        )?;
         if self
             .display_name
             .as_ref()
@@ -197,9 +179,13 @@ impl BatchConfigurationProfilesRequest {
         for profile in &self.configuration_profiles {
             profile.validate()?;
         }
-        let body = serde_json::to_vec(&serde_json::json!({
-            "configuration_profiles": self.configuration_profiles,
-        }))?;
+        #[derive(Serialize)]
+        struct Batch<'a> {
+            configuration_profiles: &'a [BatchConfigurationProfile],
+        }
+        let body = serde_json::to_vec(&Batch {
+            configuration_profiles: &self.configuration_profiles,
+        })?;
         if body.len() > MAX_BATCH_BODY_SIZE {
             return Err(FleetError::Validation(format!(
                 "configuration profile batch exceeds Fleet's {MAX_BATCH_BODY_SIZE}-byte request limit"

@@ -48,8 +48,11 @@ jobs:
       - name: Check generated Fleet API
         run: scripts/update-spec-api.py --check
 
-      - name: Check release helper syntax
-        run: bash -n scripts/check-release.sh scripts/check-release-provenance.sh scripts/release-notes.sh scripts/test-release-provenance.sh
+      - name: Check shell script syntax
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script" || exit 1
+          done
 
       - name: Test release provenance guard
         run: scripts/test-release-provenance.sh
@@ -77,6 +80,11 @@ jobs:
 
       - name: Test all targets
         run: cargo +stable test --all-targets --locked
+
+      - name: Test offline fixture cleanup and trace redaction
+        run: |
+          cargo +stable test --features live-tests --example live-fixture --locked
+          cargo +stable test --features tracing --test tracing --locked
 
       - name: Test documentation
         if: runner.os == 'Linux'
@@ -159,6 +167,6 @@ jobs:
 
       - name: Check SemVer compatibility
         if: steps.baseline.outputs.available == 'true'
-        uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
         with:
           feature-group: all-features

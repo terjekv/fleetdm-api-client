@@ -49,6 +49,10 @@ impl ReportsEndpoint {
     }
 
     /// `DELETE /api/v1/fleet/reports/id/:id`
+    ///
+    /// # Errors
+    /// Fleet may report a missing report or deny access. Verify the report state
+    /// after a timeout before repeating the deletion.
     pub async fn delete(&self, report_id: u64) -> Result<()> {
         let path = crate::paths::report_delete(report_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
@@ -56,13 +60,17 @@ impl ReportsEndpoint {
     }
 
     /// `DELETE /api/v1/fleet/reports/:name`, optionally scoped to a fleet.
+    ///
+    /// # Errors
+    /// Rejects blank names and whole dot segments. Verify the report and fleet scope
+    /// before repeating a deletion.
     pub async fn delete_by_name(&self, name: &str, fleet_id: Option<u64>) -> Result<()> {
         if name.trim().is_empty() {
             return Err(crate::FleetError::Validation(
                 "report name must not be empty".into(),
             ));
         }
-        let path = crate::paths::report_name(name);
+        let path = crate::paths::report_name(name)?;
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
         let request = match fleet_id {
             Some(fleet_id) => request.json(&serde_json::json!({ "fleet_id": fleet_id })),
@@ -72,6 +80,10 @@ impl ReportsEndpoint {
     }
 
     /// `POST /api/v1/fleet/reports/delete`
+    ///
+    /// # Errors
+    /// Rejects an empty ID list. After an ambiguous error, check which reports
+    /// remain.
     pub async fn batch_delete(&self, ids: Vec<u64>) -> Result<DeleteReportsResponse> {
         if ids.is_empty() {
             return Err(crate::FleetError::Validation(
@@ -87,6 +99,9 @@ impl ReportsEndpoint {
     }
 
     /// `POST /api/v1/fleet/reports/:id/run`
+    ///
+    /// # Errors
+    /// Rejects empty target lists. A timeout can follow campaign creation.
     pub async fn run_live(
         &self,
         report_id: u64,
@@ -136,17 +151,6 @@ impl ReportsEndpoint {
         }
     }
 
-    async fn list_host_reports_with_query(
-        &self,
-        host_id: u64,
-        query: ListHostReportsQuery,
-    ) -> Result<serde_json::Value> {
-        let path = crate::paths::host_reports(host_id);
-        let path = crate::http::append_query_params(&path, &query.to_query_params());
-        let request = self.client.request(reqwest::Method::GET, &path)?;
-        crate::http::send_request(request, self.client.retry_policy()).await
-    }
-
     /// `GET /api/v1/fleet/hosts/:id/reports/:report_id`
     pub async fn host_report(&self, host_id: u64, report_id: u64) -> Result<serde_json::Value> {
         let path = crate::paths::host_report(host_id, report_id);
@@ -156,6 +160,7 @@ impl ReportsEndpoint {
 }
 
 /// Builder for constructing list reports queries.
+#[must_use]
 pub struct ListReportsBuilder<'a> {
     client: &'a FleetClient,
     query: ListReportsQuery,
@@ -208,6 +213,7 @@ impl<'a> ListReportsBuilder<'a> {
     }
 }
 
+#[must_use]
 pub struct ListHostReportsBuilder<'a> {
     client: &'a FleetClient,
     host_id: u64,
@@ -241,10 +247,10 @@ impl<'a> ListHostReportsBuilder<'a> {
     }
     pub async fn send(self) -> Result<serde_json::Value> {
         self.query.validate()?;
-        let endpoint = ReportsEndpoint::new(self.client.clone());
-        endpoint
-            .list_host_reports_with_query(self.host_id, self.query)
-            .await
+        let path = crate::paths::host_reports(self.host_id);
+        let path = crate::http::append_query_params(&path, &self.query.to_query_params());
+        let request = self.client.request(reqwest::Method::GET, &path)?;
+        crate::http::send_request(request, self.client.retry_policy()).await
     }
 }
 

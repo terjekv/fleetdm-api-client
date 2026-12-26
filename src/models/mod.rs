@@ -30,6 +30,7 @@ pub use activity::*;
 pub use api::*;
 pub use carve::*;
 pub use certificate::*;
+pub use command::{CommandReceipt, MdmCommand, MdmCommands};
 pub use common::*;
 pub use config::*;
 pub use fleet::*;

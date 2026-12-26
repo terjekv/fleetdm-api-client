@@ -7,7 +7,7 @@
 //!
 //! - **Type-safe authentication**: Uses typestate pattern to ensure authentication at compile-time
 //! - **Async/await**: Built on tokio and reqwest for efficient async operations
-//! - **Comprehensive error handling**: Rich error types with detailed context and full API response data
+//! - **Error handling**: Typed errors preserve server context where available
 //! - **Fluent builders**: Ergonomic query builders for complex API calls with type-safe parameters
 //! - **Opt-in retry logic**: Configurable retry policies with exponential backoff for rate limiting (HTTP 429)
 //! - **Display support**: Common query enums implement `Display` for ergonomic logging and string formatting
@@ -18,8 +18,8 @@
 //! Add to your `Cargo.toml`:
 //! ```toml
 //! [dependencies]
-//! fleetdm-api-client = "0.0.1"
-//! tokio = { version = "1", features = ["full"] }
+//! fleetdm-api-client = "0.0.3"
+//! tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 //! ```
 //!
 //! ## Authentication
@@ -143,9 +143,18 @@
 //!
 //! See `examples/retry.rs` for detailed retry configuration examples.
 //!
-//! ## Error Handling
+//! ## Request errors
 //!
-//! The client provides detailed error information:
+//! The client rejects invalid inputs locally where possible. Fleet can also
+//! return [`FleetError::Validation`] (422). Bad requests (400), authentication
+//! failures (401), missing resources (404) and validation errors carry messages.
+//! [`FleetError::Api`] retains structured details and [`FleetError::RateLimit`]
+//! can include them. Server messages may contain sensitive data.
+//!
+//! JSON and error bodies are limited to 8 MiB. Raw responses and buffered files
+//! are limited to 64 MiB. Larger bodies return [`FleetError::ResponseTooLarge`].
+//! Only HTTP 429 is retried, and only with a retry policy. A timeout or decoding
+//! failure can follow a successful mutation. Check Fleet before repeating it.
 //!
 //! ```no_run
 //! use fleetdm_api_client::FleetClient;
@@ -159,11 +168,9 @@
 //!
 //!     match client.hosts().get(999).await {
 //!         Ok(host) => println!("Found: {}", host.host().hostname()),
-//!         Err(FleetError::NotFound(msg)) => println!("Host not found: {}", msg),
-//!         Err(FleetError::Api { response, .. }) => {
-//!             println!("API error with details: {:?}", response.errors);
-//!         }
-//!         Err(e) => println!("Error: {}", e),
+//!         Err(FleetError::NotFound(_)) => println!("Host not found"),
+//!         Err(FleetError::Api { status, .. }) => println!("Fleet returned {status}"),
+//!         Err(_) => println!("Request failed"),
 //!     }
 //!     Ok(())
 //! }
@@ -195,16 +202,14 @@
 //!
 //! ```toml
 //! [dependencies]
-//! fleetdm-api-client = { version = "0.0.1", features = ["tracing"] }
+//! fleetdm-api-client = { version = "0.0.3", features = ["tracing"] }
 //! tracing = "0.1"
 //! tracing-subscriber = "0.3"
 //! ```
 //!
-//! Provides automatic logging of:
-//! - Successful responses
-//! - Rate limit errors and retry attempts
-//! - Authentication failures
-//! - API errors with detailed context
+//! The client records response status and retry attempts. Its trace events
+//! omit URLs, credentials and response bodies. Review separately any logging
+//! enabled for HTTP dependencies or your own application.
 //!
 //! ## Examples Directory
 //!

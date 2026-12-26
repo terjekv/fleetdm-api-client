@@ -191,6 +191,7 @@ impl DeleteTeamResponse {
 }
 
 #[derive(Debug, Default, Clone)]
+#[must_use]
 pub struct ListTeamsQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -236,11 +237,7 @@ impl ListTeamsQuery {
             params.push(("order_key".to_string(), order_key.as_str().to_string()));
         }
         if let Some(order_direction) = self.order_direction {
-            let direction = match order_direction {
-                OrderDirection::Asc => "asc",
-                OrderDirection::Desc => "desc",
-            };
-            params.push(("order_direction".to_string(), direction.to_string()));
+            params.push(("order_direction".into(), order_direction.to_string()));
         }
         if let Some(ref query) = self.query {
             params.push(("query".to_string(), query.clone()));

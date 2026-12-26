@@ -28,12 +28,12 @@ pub fn host(id: u64) -> String {
     format!("{}/{}", HOSTS, id)
 }
 
-pub fn host_identifier(identifier: &str) -> String {
-    format!(
+pub fn host_identifier(identifier: &str) -> crate::Result<String> {
+    Ok(format!(
         "{}/identifier/{}",
         HOSTS,
-        crate::http::encode_path_segment(identifier)
-    )
+        crate::http::encode_path_segment(identifier)?
+    ))
 }
 
 pub fn host_refetch(id: u64) -> String {
@@ -130,11 +130,11 @@ pub fn host_software_action(host_id: u64, software_title_id: u64, action: &str) 
     format!("{HOSTS}/{host_id}/software/{software_title_id}/{action}")
 }
 
-pub fn software_install_result(install_uuid: &str) -> String {
-    format!(
+pub fn software_install_result(install_uuid: &str) -> crate::Result<String> {
+    Ok(format!(
         "/api/v1/fleet/software/install/{}/results",
-        crate::http::encode_path_segment(install_uuid)
-    )
+        crate::http::encode_path_segment(install_uuid)?
+    ))
 }
 
 // Fleet paths
@@ -176,8 +176,12 @@ pub fn report(id: u64) -> String {
     format!("{}/{}", REPORTS, id)
 }
 
-pub fn report_name(name: &str) -> String {
-    format!("{}/{}", REPORTS, crate::http::encode_path_segment(name))
+pub fn report_name(name: &str) -> crate::Result<String> {
+    Ok(format!(
+        "{}/{}",
+        REPORTS,
+        crate::http::encode_path_segment(name)?
+    ))
 }
 
 pub fn report_delete(id: u64) -> String {
@@ -246,12 +250,12 @@ pub fn script(id: u64) -> String {
     format!("{}/{}", SCRIPTS, id)
 }
 
-pub fn script_results(execution_id: &str) -> String {
-    format!(
+pub fn script_results(execution_id: &str) -> crate::Result<String> {
+    Ok(format!(
         "{}/results/{}",
         SCRIPTS,
-        crate::http::encode_path_segment(execution_id)
-    )
+        crate::http::encode_path_segment(execution_id)?
+    ))
 }
 
 // Activity paths
@@ -271,12 +275,12 @@ pub fn session(id: u64) -> String {
 // Vulnerability paths
 pub const VULNERABILITIES: &str = "/api/v1/fleet/vulnerabilities";
 
-pub fn vulnerability(cve: &str) -> String {
-    format!(
+pub fn vulnerability(cve: &str) -> crate::Result<String> {
+    Ok(format!(
         "{}/{}",
         VULNERABILITIES,
-        crate::http::encode_path_segment(cve)
-    )
+        crate::http::encode_path_segment(cve)?
+    ))
 }
 
 // Target paths
@@ -329,20 +333,20 @@ pub const CONFIGURATION_PROFILES_RESEND_BATCH: &str =
 pub const DISK_ENCRYPTION: &str = "/api/v1/fleet/disk_encryption";
 pub const CONFIGURATION_PROFILES_SUMMARY: &str = "/api/v1/fleet/configuration_profiles/summary";
 
-pub fn configuration_profile(profile_uuid: &str) -> String {
-    format!(
+pub fn configuration_profile(profile_uuid: &str) -> crate::Result<String> {
+    Ok(format!(
         "{}/{}",
         CONFIGURATION_PROFILES,
-        crate::http::encode_path_segment(profile_uuid)
-    )
+        crate::http::encode_path_segment(profile_uuid)?
+    ))
 }
 
-pub fn configuration_profile_status(profile_uuid: &str) -> String {
-    format!(
+pub fn configuration_profile_status(profile_uuid: &str) -> crate::Result<String> {
+    Ok(format!(
         "{}/{}/status",
         CONFIGURATION_PROFILES,
-        crate::http::encode_path_segment(profile_uuid)
-    )
+        crate::http::encode_path_segment(profile_uuid)?
+    ))
 }
 
 // Conditional Access paths
@@ -362,12 +366,12 @@ pub const ENROLLMENT_PROFILES_AUTOMATIC: &str = "/api/v1/fleet/enrollment_profil
 pub const ENROLLMENT_PROFILES_MANUAL: &str = "/api/v1/fleet/enrollment_profiles/manual";
 pub const ENROLLMENT_PROFILES_OTA: &str = "/api/v1/fleet/enrollment_profiles/ota";
 
-pub fn setup_experience_eula(token: &str) -> String {
-    format!(
+pub fn setup_experience_eula(token: &str) -> crate::Result<String> {
+    Ok(format!(
         "{}/{}",
         SETUP_EXPERIENCE_EULA,
-        crate::http::encode_path_segment(token)
-    )
+        crate::http::encode_path_segment(token)?
+    ))
 }
 
 // Integration paths

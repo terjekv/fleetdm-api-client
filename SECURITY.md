@@ -44,7 +44,7 @@ These protections have boundaries:
 
 - A custom `reqwest::Client` supplied through `http_client()` replaces the
   built-in TLS, timeout, and redirect configuration. The caller must configure
-  it safely.
+  it safely. An explicit builder `timeout()` still applies to each request.
 - Secrets still exist in process memory and may be returned through explicit
   accessors. Redacted `Debug` output is not memory zeroization.
 - Fleet error bodies can contain server-provided context. Treat them as
@@ -56,6 +56,14 @@ These protections have boundaries:
 
 Use least-privilege Fleet tokens, rotate credentials regularly, restrict log
 access, and prefer the curated typed endpoints where available.
+
+## Dependency maintenance
+
+The [chrono maintenance advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)
+has no patched release. The public API exposes `chrono::DateTime`. Until a
+breaking release can change that API, library builds disable chrono's default
+features, including its clock. The advisory exception in `deny.toml` applies
+only to this maintenance notice.
 
 ## Release security
 

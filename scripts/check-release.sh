@@ -56,6 +56,11 @@ scripts/release-notes.sh "$release_ref" >/dev/null ||
 grep -Fq "fleetdm-api-client = \"$release_version\"" README.md ||
   fail "README.md must reference fleetdm-api-client = \"$release_version\""
 
+grep -Fq "fleetdm-api-client = \"$release_version\"" src/lib.rs ||
+  fail "src/lib.rs installation example must match $release_version"
+grep -Fq "fleetdm-api-client = { version = \"$release_version\"" src/lib.rs ||
+  fail "src/lib.rs tracing example must match $release_version"
+
 for key in description license repository documentation readme rust-version; do
   [ -n "$(read_package_field "$key")" ] ||
     fail "Cargo.toml is missing [package].$key"

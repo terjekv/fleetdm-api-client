@@ -162,9 +162,9 @@ download_fleetctl() {
   chmod +x "$FLEETCTL_BIN"
 }
 
-FLEET_URL=${FLEET_URL:-"http://localhost:1337"}
-FLEET_EMAIL=${FLEET_EMAIL:-"admin@example.com"}
-FLEET_PASSWORD=${FLEET_PASSWORD:-"preview1337#"}
+FLEET_URL=${FLEET_URL:-}
+FLEET_EMAIL=${FLEET_EMAIL:-}
+FLEET_PASSWORD=${FLEET_PASSWORD:-}
 FLEET_PREVIEW_LICENSE_KEY=${FLEET_PREVIEW_LICENSE_KEY:-""}
 FLEET_PREVIEW_TAG=${FLEET_PREVIEW_TAG:-""}
 FLEET_TEST_FILTER=${FLEET_TEST_FILTER:-""}
@@ -183,8 +183,7 @@ FLEETCTL_RELEASE_TAG=""
 FLEETCTL_ASSET_VERSION=""
 FLEETCTL_ASSET_NAME=""
 FLEET_PREVIEW_CONFIG_REF="main"
-FLEET_FIXTURE_FILE=""
-FLEET_TOKEN_FILE=""
+unset FLEET_FIXTURE_FILE FLEET_TOKEN_FILE
 FIXTURE_SEEDED=0
 
 for arg in "$@"; do
@@ -206,7 +205,7 @@ for arg in "$@"; do
       exit 0
       ;;
     *)
-      err "Unknown arg: $arg"
+      err "Unknown option"
       usage
       exit 1
       ;;
@@ -231,21 +230,30 @@ if [[ $EXTERNAL -eq 1 ]]; then
     err "--external requires FLEET_URL, FLEET_EMAIL, and FLEET_PASSWORD"
     exit 1
   fi
-  case "$FLEET_URL" in
-    http://localhost|http://localhost/*|http://localhost:*|\
-    http://127.0.0.1|http://127.0.0.1/*|http://127.0.0.1:*|\
-    http://\[::1\]|http://\[::1\]/*|http://\[::1\]:*) ;;
-    http://*)
-      err "Refusing to send Fleet credentials to a non-loopback HTTP URL. Use HTTPS."
-      exit 1
-      ;;
-  esac
+  if [[ $SMOKE -eq 1 && $ALLOW_DESTRUCTIVE -eq 1 ]]; then
+    err "Choose either --smoke or --allow-destructive"
+    exit 1
+  fi
+  if [[ ! "$FLEET_URL" =~ ^https://[^/@?\#[:space:]]+/?$ &&
+        ! "$FLEET_URL" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?/?$ ]]; then
+    err "External Fleet requires an HTTPS origin or a loopback HTTP origin"
+    exit 1
+  fi
   if [[ $ALLOW_DESTRUCTIVE -eq 0 && $SMOKE -eq 0 ]]; then
     err "Refusing to run the mutating live suite against an external server without --allow-destructive. Use --smoke for read-only checks."
     exit 1
   fi
+else
+  FLEET_URL=${FLEET_URL:-http://localhost:1337}
+  if [[ ${FLEET_URL%/} != http://localhost:1337 || $ALLOW_DESTRUCTIVE -eq 1 ]]; then
+    err "Preview requires http://localhost:1337. Use --external for other servers."
+    exit 1
+  fi
+  FLEET_EMAIL=${FLEET_EMAIL:-admin@example.com}
+  FLEET_PASSWORD=${FLEET_PASSWORD:-preview1337#}
 fi
 
+umask 077
 if [[ -z "$TMP_WORKDIR" ]]; then
   TMP_WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/fleet-live.XXXXXX")
   PREVIEW_LOG="$TMP_WORKDIR/fleet-preview.log"
@@ -261,7 +269,8 @@ cleanup() {
       FLEET_PASSWORD="$FLEET_PASSWORD" \
       cargo run --quiet --features live-tests --example live-fixture -- \
         cleanup "$FLEET_FIXTURE_FILE"; then
-      warn "Deterministic fixture cleanup failed"
+      err "Deterministic fixture cleanup failed"
+      exit_code=1
     fi
   fi
 
@@ -270,11 +279,6 @@ cleanup() {
     "$FLEETCTL_BIN" preview stop >/dev/null 2>&1 || true
   elif [[ $EXTERNAL -eq 0 && $KEEP_RUNNING -eq 1 ]]; then
     log "Leaving Fleet preview running (--keep-running set)"
-  fi
-
-  if [[ $exit_code -ne 0 && -n "$PREVIEW_LOG" ]]; then
-    err "Preview/test run failed. Recent preview log output:"
-    tail -n 80 "$PREVIEW_LOG" >&2 || true
   fi
 
   if [[ -n "$TMP_WORKDIR" ]]; then
@@ -352,16 +356,18 @@ if [[ $EXTERNAL -eq 0 && -n "$PREVIEW_PID" ]]; then
 fi
 
 if [[ $EXTERNAL -eq 0 || $ALLOW_DESTRUCTIVE -eq 1 ]]; then
-  FLEET_FIXTURE_FILE="$TMP_WORKDIR/live-fixture.json"
+  export FLEET_FIXTURE_FILE="$TMP_WORKDIR/live-fixture.json"
   log "Seeding deterministic live fixtures"
+  setup_command=setup
+  if [[ $EXTERNAL -eq 1 ]]; then setup_command=setup-external; fi
   FLEET_URL="$FLEET_URL" \
   FLEET_EMAIL="$FLEET_EMAIL" \
   FLEET_PASSWORD="$FLEET_PASSWORD" \
     cargo run --quiet --features live-tests --example live-fixture -- \
-      setup "$FLEET_FIXTURE_FILE"
+      "$setup_command" "$FLEET_FIXTURE_FILE"
   FIXTURE_SEEDED=1
 else
-  FLEET_TOKEN_FILE="$TMP_WORKDIR/live-token.json"
+  export FLEET_TOKEN_FILE="$TMP_WORKDIR/live-token.json"
   log "Creating shared token for read-only smoke tests"
   FLEET_URL="$FLEET_URL" \
   FLEET_EMAIL="$FLEET_EMAIL" \
@@ -386,8 +392,6 @@ run_live_test() {
   FLEET_URL="$FLEET_URL" \
   FLEET_EMAIL="$FLEET_EMAIL" \
   FLEET_PASSWORD="$FLEET_PASSWORD" \
-  FLEET_FIXTURE_FILE="$FLEET_FIXTURE_FILE" \
-  FLEET_TOKEN_FILE="$FLEET_TOKEN_FILE" \
     "${test_cmd[@]}"
 }
 

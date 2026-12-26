@@ -44,6 +44,10 @@ impl TeamsEndpoint {
     }
 
     /// Delete a team by ID
+    ///
+    /// # Errors
+    /// Fleet may report a missing team or deny access. Verify the team state after a
+    /// timeout before repeating the deletion.
     pub async fn delete(&self, team_id: u64) -> Result<DeleteTeamResponse> {
         let path = crate::paths::team(team_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
@@ -52,6 +56,7 @@ impl TeamsEndpoint {
 }
 
 /// Builder for constructing list teams queries
+#[must_use]
 pub struct ListTeamsBuilder<'a> {
     client: &'a FleetClient,
     query: ListTeamsQuery,

@@ -22,6 +22,7 @@ impl ActivitiesEndpoint {
 }
 
 /// Builder for constructing list activities queries
+#[must_use]
 pub struct ListActivitiesBuilder<'a> {
     client: &'a FleetClient,
     query: ListActivitiesQuery,

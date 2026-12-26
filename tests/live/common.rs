@@ -1,35 +1,29 @@
 //! Common utilities for live integration tests
 
 use fleetdm_api_client::{FleetClient, Result, RetryPolicy};
-use once_cell::sync::OnceCell;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::env;
 use std::fs;
-use tokio::sync::Mutex as AsyncMutex;
+use std::sync::LazyLock;
+use tokio::sync::OnceCell;
 
-// Cache the auth token (not the client) to avoid runtime-crossing issues
-static AUTH_TOKEN: OnceCell<AsyncMutex<Option<String>>> = OnceCell::new();
-static LIVE_FIXTURE: OnceCell<LiveFixture> = OnceCell::new();
+// Keep the token across test runtimes, but construct a fresh HTTP client in each.
+static AUTH_TOKEN: OnceCell<String> = OnceCell::const_new();
+static LIVE_FIXTURE: LazyLock<Result<Option<LiveFixture>>> =
+    LazyLock::new(|| read_manifest("FLEET_FIXTURE_FILE"));
 
-/// Errors that indicate an optional Fleet capability or configuration is unavailable.
-/// Transport, authentication, deserialization, and server failures are deliberately excluded.
+/// Only an explicit license failure indicates an unavailable premium feature.
 pub fn is_optional_feature_error(error: &fleetdm_api_client::FleetError) -> bool {
     matches!(
         error,
         fleetdm_api_client::FleetError::PremiumRequired { .. }
-            | fleetdm_api_client::FleetError::NotFound(_)
-            | fleetdm_api_client::FleetError::BadRequest(_)
-            | fleetdm_api_client::FleetError::Validation(_)
-            | fleetdm_api_client::FleetError::Api {
-                status: 403 | 405 | 409 | 501,
-                ..
-            }
     )
 }
 
 #[derive(Deserialize)]
 pub struct LiveFixture {
     token: String,
+    pub user_password: String,
     pub run_id: String,
     pub host_id: u64,
     #[serde(rename = "original_fleet_id")]
@@ -47,44 +41,31 @@ struct SharedToken {
     token: String,
 }
 
-fn shared_token() -> Result<Option<String>> {
-    if let Some(fixture) = fixture()? {
-        return Ok(Some(fixture.token.clone()));
-    }
-    let Ok(path) = env::var("FLEET_TOKEN_FILE") else {
+fn read_manifest<T: DeserializeOwned>(variable: &str) -> Result<Option<T>> {
+    let Some(path) = env::var_os(variable).filter(|path| !path.is_empty()) else {
         return Ok(None);
     };
-    let bytes = fs::read(&path).map_err(|error| {
-        fleetdm_api_client::FleetError::Config(format!(
-            "could not read live token manifest {path}: {error}"
-        ))
+    let bytes = fs::read(path).map_err(|error| {
+        fleetdm_api_client::FleetError::Config(format!("could not read {variable}: {error}"))
     })?;
-    let token: SharedToken = serde_json::from_slice(&bytes).map_err(|error| {
-        fleetdm_api_client::FleetError::Config(format!(
-            "invalid live token manifest {path}: {error}"
-        ))
-    })?;
-    Ok(Some(token.token))
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| fleetdm_api_client::FleetError::Config(format!("invalid {variable} manifest")))
 }
 
 pub fn fixture() -> Result<Option<&'static LiveFixture>> {
-    let Ok(path) = env::var("FLEET_FIXTURE_FILE") else {
-        return Ok(None);
-    };
     LIVE_FIXTURE
-        .get_or_try_init(|| {
-            let bytes = fs::read(&path).map_err(|error| {
-                fleetdm_api_client::FleetError::Config(format!(
-                    "could not read live fixture manifest {path}: {error}"
-                ))
-            })?;
-            serde_json::from_slice(&bytes).map_err(|error| {
-                fleetdm_api_client::FleetError::Config(format!(
-                    "invalid live fixture manifest {path}: {error}"
-                ))
-            })
-        })
-        .map(Some)
+        .as_ref()
+        .map(Option::as_ref)
+        .map_err(Clone::clone)
+}
+
+pub fn credentials() -> Result<(String, String, String)> {
+    live_config().ok_or_else(|| {
+        fleetdm_api_client::FleetError::Config(
+            "Use scripts/live-test.sh to opt in to live tests".into(),
+        )
+    })
 }
 
 pub fn live_config() -> Option<(String, String, String)> {
@@ -103,25 +84,23 @@ pub async fn authenticated_client() -> Result<Option<FleetClient>> {
         return Ok(None);
     };
 
-    // Get or create token (one login, cached for all tests)
-    let token_cell = AUTH_TOKEN.get_or_init(|| AsyncMutex::new(None));
-    let token = {
-        let mut guard = token_cell.lock().await;
-        if guard.is_none() {
-            *guard = if let Some(token) = shared_token()? {
-                Some(token)
-            } else {
-                let authenticated_builder = FleetClient::builder(&url)?
-                    .with_retry_policy(RetryPolicy::aggressive())
-                    .login(email, password)
-                    .await?;
-                Some(authenticated_builder.build().token().to_string())
-            };
-        }
-        guard.clone().unwrap()
-    };
+    let token = AUTH_TOKEN
+        .get_or_try_init(|| async {
+            if let Some(data) = fixture()? {
+                return Ok::<_, fleetdm_api_client::FleetError>(data.token.clone());
+            }
+            if let Some(data) = read_manifest::<SharedToken>("FLEET_TOKEN_FILE")? {
+                return Ok(data.token);
+            }
+            let client = FleetClient::builder(&url)?
+                .with_retry_policy(RetryPolicy::aggressive())
+                .login(email, password)
+                .await?
+                .build();
+            Ok(client.token().to_owned())
+        })
+        .await?;
 
-    // Build a fresh client per test using the cached token
     let client = FleetClient::builder(&url)?
         .with_retry_policy(RetryPolicy::aggressive())
         .with_token(token)?

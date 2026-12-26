@@ -268,6 +268,7 @@ impl DeletePolicyResponse {
 }
 
 #[derive(Debug, Default, Clone)]
+#[must_use]
 pub struct ListPoliciesQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -321,11 +322,7 @@ impl ListPoliciesQuery {
             params.push(("order_key".to_string(), order_key.as_str().to_string()));
         }
         if let Some(order_direction) = self.order_direction {
-            let direction = match order_direction {
-                OrderDirection::Asc => "asc",
-                OrderDirection::Desc => "desc",
-            };
-            params.push(("order_direction".to_string(), direction.to_string()));
+            params.push(("order_direction".into(), order_direction.to_string()));
         }
         if let Some(team_id) = self.team_id {
             params.push(("team_id".to_string(), team_id.to_string()));

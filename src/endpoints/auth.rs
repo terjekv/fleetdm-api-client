@@ -128,8 +128,9 @@ impl<'a> PublicAuthEndpoint<'a> {
                     "invalid Fleet SSO session cookie".into(),
                 ));
             }
-            let header = reqwest::header::HeaderValue::from_str(cookie)
+            let mut header = reqwest::header::HeaderValue::from_str(cookie)
                 .map_err(|_| FleetError::Validation("invalid Fleet SSO session cookie".into()))?;
+            header.set_sensitive(true);
             request = request.header(reqwest::header::COOKIE, header);
         }
         crate::http::send_request(request, self.builder.retry_policy()).await

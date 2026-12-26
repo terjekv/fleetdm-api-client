@@ -73,7 +73,7 @@ impl<'a> SetupExperienceEndpoint<'a> {
     /// GET /api/v1/fleet/setup_experience/eula/:token
     pub async fn get_eula(&self, token: &str) -> Result<FileDownload> {
         validate_nonempty("EULA token", token)?;
-        let path = paths::setup_experience_eula(token);
+        let path = paths::setup_experience_eula(token)?;
         let request = self.client.request(reqwest::Method::GET, &path)?;
         let response =
             crate::http::send_prepared_request(request, self.client.retry_policy()).await?;
@@ -81,9 +81,12 @@ impl<'a> SetupExperienceEndpoint<'a> {
     }
 
     /// DELETE /api/v1/fleet/setup_experience/eula/:token
+    ///
+    /// # Errors
+    /// Rejects blank or invalid path tokens. Avoid logging the token on failure.
     pub async fn delete_eula(&self, token: &str) -> Result<()> {
         validate_nonempty("EULA token", token)?;
-        let path = paths::setup_experience_eula(token);
+        let path = paths::setup_experience_eula(token)?;
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
         crate::http::send_empty_request(request, self.client.retry_policy()).await
     }
@@ -170,6 +173,9 @@ impl<'a> SetupExperienceEndpoint<'a> {
     }
 
     /// DELETE /api/v1/fleet/setup_experience/script
+    ///
+    /// # Errors
+    /// Verify the setup script in the selected fleet scope after a timeout.
     pub async fn delete_script(&self, fleet_id: Option<u64>) -> Result<()> {
         let path = with_fleet_id(paths::SETUP_EXPERIENCE_SCRIPT, fleet_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
@@ -200,6 +206,9 @@ impl<'a> SetupExperienceEndpoint<'a> {
     }
 
     /// DELETE /api/v1/fleet/enrollment_profiles/automatic
+    ///
+    /// # Errors
+    /// Check the enrollment profile after a timeout before repeating a deletion.
     pub async fn delete_enrollment_profile_automatic(&self, fleet_id: Option<u64>) -> Result<()> {
         let path = with_fleet_id(paths::ENROLLMENT_PROFILES_AUTOMATIC, fleet_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;

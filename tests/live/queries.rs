@@ -81,7 +81,10 @@ async fn report_lifecycle() -> Result<()> {
     client.reports().delete(report_id).await?;
 
     let get_after = client.reports().get(report_id).await;
-    assert!(get_after.is_err(), "deleted report should not be fetchable");
+    assert!(matches!(
+        get_after,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
 
     Ok(())
 }
@@ -122,8 +125,14 @@ async fn report_batch_delete() -> Result<()> {
 
     client.reports().batch_delete(vec![id1, id2]).await?;
 
-    assert!(client.reports().get(id1).await.is_err());
-    assert!(client.reports().get(id2).await.is_err());
+    assert!(matches!(
+        client.reports().get(id1).await,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
+    assert!(matches!(
+        client.reports().get(id2).await,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
 
     Ok(())
 }
