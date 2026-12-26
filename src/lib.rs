@@ -18,7 +18,7 @@
 //! Add to your `Cargo.toml`:
 //! ```toml
 //! [dependencies]
-//! fleetdm-api-client = "0.0.3"
+//! fleetdm-api-client = "0.0.4"
 //! tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 //! ```
 //!
@@ -202,7 +202,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! fleetdm-api-client = { version = "0.0.3", features = ["tracing"] }
+//! fleetdm-api-client = { version = "0.0.4", features = ["tracing"] }
 //! tracing = "0.1"
 //! tracing-subscriber = "0.3"
 //! ```
