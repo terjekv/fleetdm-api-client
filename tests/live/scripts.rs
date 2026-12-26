@@ -91,7 +91,10 @@ async fn delete_script() -> Result<()> {
     client.scripts().delete(created.script_id()).await?;
 
     let get_result = client.scripts().get(created.script_id()).await;
-    assert!(get_result.is_err(), "getting deleted script should fail");
+    assert!(matches!(
+        get_result,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
 
     Ok(())
 }

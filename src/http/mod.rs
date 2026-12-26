@@ -1,6 +1,7 @@
 use crate::error::{ApiErrorResponse, FleetError, Result};
 use crate::models::common::{FileDownload, FileDownloadStream};
 use crate::retry::RetryPolicy;
+use std::fmt::Write;
 use std::future::Future;
 use tokio::time::sleep;
 
@@ -11,58 +12,68 @@ pub(crate) const MAX_RAW_RESPONSE_SIZE: usize = 64 * 1024 * 1024;
 #[cfg(feature = "tracing")]
 use tracing::{debug, trace, warn};
 
-pub(crate) fn encode_path_segment(segment: &str) -> String {
-    urlencoding::encode(segment).into_owned()
+pub(crate) fn encode_path_segment(segment: &str) -> Result<String> {
+    // URL parsing removes whole dot segments even when percent-encoded.
+    if segment.trim().is_empty() || matches!(segment, "." | "..") {
+        return Err(FleetError::Validation("invalid Fleet path segment".into()));
+    }
+    Ok(urlencoding::encode(segment).into_owned())
 }
 
 pub(crate) fn append_query(path: &str, query: Option<&[(&str, &str)]>) -> String {
-    match query {
-        Some(query) if !query.is_empty() => {
-            let query_string = query
-                .iter()
-                .map(|(key, value)| {
-                    format!(
-                        "{}={}",
-                        urlencoding::encode(key),
-                        urlencoding::encode(value)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("&");
-            format!("{}?{}", path, query_string)
+    append_query_params(path, query.unwrap_or_default())
+}
+
+pub(crate) fn append_query_params<K: AsRef<str>, V: AsRef<str>>(
+    path: &str,
+    params: &[(K, V)],
+) -> String {
+    let mut out = String::with_capacity(path.len() + params.len() * 16);
+    out.push_str(path);
+    for (index, (key, value)) in params.iter().enumerate() {
+        out.push(if index == 0 { '?' } else { '&' });
+        urlencoding::Encoded(key.as_ref()).append_to(&mut out);
+        out.push('=');
+        urlencoding::Encoded(value.as_ref()).append_to(&mut out);
+    }
+    out
+}
+
+pub(crate) async fn send_raw(
+    client: &crate::FleetClient,
+    method: reqwest::Method,
+    path: &str,
+    query: Option<crate::models::ApiQuery<'_>>,
+    body: Option<&crate::models::ApiRequestBody>,
+) -> Result<crate::models::ApiResponse> {
+    let path = append_query(path, query);
+    let build = || {
+        let request = client.request(method.clone(), &path)?;
+        match body {
+            Some(body) => body.apply(request),
+            None => Ok(request),
         }
-        _ => path.to_string(),
+    };
+    let response = if matches!(body, Some(crate::models::ApiRequestBody::Multipart(_))) {
+        send_rebuildable_request(build, client.retry_policy()).await?
+    } else {
+        send_prepared_request(build()?, client.retry_policy()).await?
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return handle_error_response(response).await;
     }
-}
-
-pub(crate) fn append_query_params(path: &str, params: &[(String, String)]) -> String {
-    if params.is_empty() {
-        return path.to_string();
-    }
-
-    let query_string = params
-        .iter()
-        .map(|(key, value)| {
-            format!(
-                "{}={}",
-                urlencoding::encode(key),
-                urlencoding::encode(value)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("&");
-    format!("{}?{}", path, query_string)
-}
-
-/// Handle API responses with proper error handling and optional retry logic
-pub async fn handle_response<T>(response: reqwest::Response) -> Result<T>
-where
-    T: serde::de::DeserializeOwned,
-{
-    handle_response_internal(response).await
+    let headers = response.headers().clone();
+    let bytes = read_limited_body(response, MAX_RAW_RESPONSE_SIZE).await?;
+    Ok(crate::models::ApiResponse::from_parts(
+        status, headers, bytes,
+    ))
 }
 
 /// Handle responses that return raw bytes on success.
+///
+/// # Errors
+/// Rejects non-success statuses, failed reads and bodies larger than 64 MiB.
 pub async fn handle_bytes_response(response: reqwest::Response) -> Result<Vec<u8>> {
     let status = response.status();
 
@@ -76,6 +87,9 @@ pub async fn handle_bytes_response(response: reqwest::Response) -> Result<Vec<u8
 }
 
 /// Handle a successful file response without discarding its media metadata.
+///
+/// # Errors
+/// As for [`handle_bytes_response`], including the 64 MiB limit.
 pub async fn handle_file_response(response: reqwest::Response) -> Result<FileDownload> {
     let status = response.status();
     if !status.is_success() {
@@ -101,6 +115,10 @@ pub async fn handle_file_response(response: reqwest::Response) -> Result<FileDow
 }
 
 /// Validate a streaming download response without buffering its successful body.
+///
+/// # Errors
+/// Maps a non-success status before streaming. Further read errors surface while
+/// consuming chunks.
 pub async fn handle_file_stream_response(
     response: reqwest::Response,
 ) -> Result<FileDownloadStream> {
@@ -142,6 +160,9 @@ pub(crate) async fn read_limited_body(
 }
 
 /// Send a prepared request and deserialize its response, applying retry when configured.
+///
+/// # Errors
+/// Returns transport errors or a decoding or status error from [`handle_response`].
 pub async fn send_request<T>(
     request: reqwest::RequestBuilder,
     retry_policy: Option<&RetryPolicy>,
@@ -156,7 +177,10 @@ where
 /// Send a prepared request whose successful response body has no typed meaning.
 ///
 /// Fleet versions differ between empty, `{}`, and informational JSON bodies for
-/// several mutation endpoints. Any successful status is accepted and consumed.
+/// several mutation endpoints. Any successful status is accepted and its body ignored.
+///
+/// # Errors
+/// Returns transport errors and errors from [`handle_empty_response`].
 pub async fn send_empty_request(
     request: reqwest::RequestBuilder,
     retry_policy: Option<&RetryPolicy>,
@@ -166,6 +190,9 @@ pub async fn send_empty_request(
 }
 
 /// Accept a successful response without buffering a semantically empty body.
+///
+/// # Errors
+/// Maps non-success responses to [`FleetError`] and limits error bodies to 8 MiB.
 pub async fn handle_empty_response(response: reqwest::Response) -> Result<()> {
     if response.status().is_success() {
         drop(response);
@@ -176,6 +203,10 @@ pub async fn handle_empty_response(response: reqwest::Response) -> Result<()> {
 }
 
 /// Send a prepared request and return the raw response, applying retry when configured.
+///
+/// # Errors
+/// Returns transport errors and exhausted rate-limit retries. Check the returned
+/// status for other failures. A body that cannot be cloned is sent once.
 pub async fn send_prepared_request(
     request: reqwest::RequestBuilder,
     retry_policy: Option<&RetryPolicy>,
@@ -203,6 +234,10 @@ pub async fn send_prepared_request(
 ///
 /// This is the retry-safe path for multipart and streaming requests, whose
 /// `reqwest::RequestBuilder` values cannot be cloned.
+///
+/// # Errors
+/// Can fail to construct or send any attempt. See [`send_with_retry`] for rate-limit
+/// behavior.
 pub async fn send_rebuildable_request<F>(
     build_request: F,
     retry_policy: Option<&RetryPolicy>,
@@ -210,7 +245,24 @@ pub async fn send_rebuildable_request<F>(
 where
     F: Fn() -> Result<reqwest::RequestBuilder>,
 {
-    let send_once = || async { build_request()?.send().await.map_err(FleetError::from) };
+    send_rebuildable_async(|| std::future::ready(build_request()), retry_policy).await
+}
+
+pub(crate) async fn send_rebuildable_async<F, Fut>(
+    build_request: F,
+    retry_policy: Option<&RetryPolicy>,
+) -> Result<reqwest::Response>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = Result<reqwest::RequestBuilder>>,
+{
+    let send_once = || async {
+        build_request()
+            .await?
+            .send()
+            .await
+            .map_err(FleetError::from)
+    };
 
     match retry_policy.filter(|policy| policy.max_retries > 0) {
         Some(policy) => send_with_retry(policy, send_once).await,
@@ -219,6 +271,9 @@ where
 }
 
 /// Handle API responses with retry support
+///
+/// # Errors
+/// Propagates errors from [`send_with_retry`] and [`handle_response`].
 pub async fn handle_response_with_retry<T, F, Fut>(
     retry_policy: &RetryPolicy,
     request_fn: F,
@@ -229,10 +284,14 @@ where
     Fut: Future<Output = Result<reqwest::Response>>,
 {
     let response = send_with_retry(retry_policy, request_fn).await?;
-    handle_response_internal(response).await
+    handle_response(response).await
 }
 
 /// Send a request with retry support and return the first non-rate-limited response.
+///
+/// # Errors
+/// Propagates request errors immediately. Exhausted HTTP 429 retries return a rate-
+/// limit error unless reading the error response itself fails.
 pub async fn send_with_retry<F, Fut>(
     retry_policy: &RetryPolicy,
     request_fn: F,
@@ -289,20 +348,25 @@ where
                     delay
                 );
 
+                drop(response);
                 sleep(delay).await;
                 attempt += 1;
             }
             Err(e) => {
                 #[cfg(feature = "tracing")]
-                warn!("Request error: {:?}", e);
+                warn!(attempt, "Fleet request failed");
                 return Err(e);
             }
         }
     }
 }
 
-/// Internal response handler that processes the actual response
-async fn handle_response_internal<T>(response: reqwest::Response) -> Result<T>
+/// Decode a successful JSON response. Empty bodies are tried as `null` then `{}`.
+///
+/// # Errors
+/// Maps Fleet errors, limits JSON to 8 MiB and returns [`FleetError::Serialization`]
+/// on a type mismatch.
+pub async fn handle_response<T>(response: reqwest::Response) -> Result<T>
 where
     T: serde::de::DeserializeOwned,
 {
@@ -328,80 +392,44 @@ where
 async fn handle_error_response<T>(response: reqwest::Response) -> Result<T> {
     let status = response.status();
 
-    // Handle specific error cases
-    match status.as_u16() {
-        429 => {
-            let retry_after = response
-                .headers()
-                .get("Retry-After")
-                .and_then(|v| v.to_str().ok())
-                .map(String::from);
-            let error = parse_error_response(response, status).await?;
-            #[cfg(feature = "tracing")]
-            debug!("Rate limit error (429). Retry-After: {:?}", retry_after);
-            Err(FleetError::RateLimit {
-                retry_after,
-                response: Some(Box::new(error)),
-            })
-        }
-        404 => {
-            let error = parse_error_response(response, status).await?;
-            #[cfg(feature = "tracing")]
-            debug!("Not found error (404): {}", error.message);
-            Err(FleetError::NotFound(error_message_with_context(&error)))
-        }
-        401 => {
-            let error = parse_error_response(response, status).await?;
-            #[cfg(feature = "tracing")]
-            warn!("Authentication error (401): {}", error.message);
-            Err(FleetError::Authentication(error_message_with_context(
-                &error,
-            )))
-        }
-        422 => {
-            let error = parse_error_response(response, status).await?;
-            #[cfg(feature = "tracing")]
-            debug!("Validation error (422): {}", error.message);
-            Err(FleetError::Validation(error_message_with_context(&error)))
-        }
-        402 => {
-            let error = parse_error_response(response, status).await?;
-            #[cfg(feature = "tracing")]
-            warn!("Premium required (402): {}", error.message);
-            Err(FleetError::PremiumRequired {
-                message: error.message,
-                uuid: error.uuid,
-            })
-        }
-        400 => {
-            let error = parse_error_response(response, status).await?;
-            #[cfg(feature = "tracing")]
-            debug!("Bad request error (400): {}", error.message);
-            Err(FleetError::BadRequest(error_message_with_context(&error)))
-        }
-
-        _ => {
-            let error = parse_error_response(response, status).await?;
-            #[cfg(feature = "tracing")]
-            warn!("API error ({}): {}", status, error.message);
-
-            Err(FleetError::Api {
-                status: status.as_u16(),
-                message: error.message.clone(),
-                uuid: error.uuid.clone(),
-                response: Box::new(error),
-            })
-        }
-    }
+    #[cfg(feature = "tracing")]
+    warn!(status = status.as_u16(), "Fleet request failed");
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let error = parse_error_response(response, status).await?;
+    Err(match status.as_u16() {
+        429 => FleetError::RateLimit {
+            retry_after,
+            response: Some(Box::new(error)),
+        },
+        404 => FleetError::NotFound(error_message_with_context(&error)),
+        401 => FleetError::Authentication(error_message_with_context(&error)),
+        422 => FleetError::Validation(error_message_with_context(&error)),
+        402 => FleetError::PremiumRequired {
+            message: error.message,
+            uuid: error.uuid,
+        },
+        400 => FleetError::BadRequest(error_message_with_context(&error)),
+        _ => FleetError::Api {
+            status: status.as_u16(),
+            message: error.message.clone(),
+            uuid: error.uuid.clone(),
+            response: Box::new(error),
+        },
+    })
 }
 
 fn error_message_with_context(error: &ApiErrorResponse) -> String {
     let mut message = error.message.clone();
     if let Some(uuid) = &error.uuid {
-        message.push_str(&format!(" [request UUID: {uuid}]"));
+        write!(message, " [request UUID: {uuid}]").expect("writing to a String cannot fail");
     }
     for detail in &error.errors {
-        message.push_str(&format!("; {}: {}", detail.name, detail.reason));
+        write!(message, "; {}: {}", detail.name, detail.reason)
+            .expect("writing to a String cannot fail");
     }
     message
 }
@@ -543,29 +571,5 @@ mod tests {
             conservative.respect_retry_after
         );
         assert_eq!(default.use_jitter, conservative.use_jitter);
-    }
-
-    #[test]
-    fn test_retry_policy_jitter_variation() {
-        let mut policy = RetryPolicy::conservative();
-        policy.use_jitter = true;
-
-        // Run multiple times to check jitter adds variation (with high probability)
-        let base_delay = std::time::Duration::from_secs(10);
-        let delays: Vec<_> = (0..10)
-            .map(|i| {
-                policy.base_delay = base_delay;
-                policy.calculate_delay(i)
-            })
-            .collect();
-
-        // With jitter enabled, we should see variation (not all the same)
-        // Due to randomness, this test might occasionally fail, but with 10 iterations
-        // it's extremely unlikely all will be identical
-        let unique_delays: std::collections::HashSet<_> = delays.into_iter().collect();
-        assert!(
-            unique_delays.len() > 1,
-            "Jitter should create variation in delays"
-        );
     }
 }

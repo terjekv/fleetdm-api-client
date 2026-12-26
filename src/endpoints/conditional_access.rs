@@ -36,6 +36,10 @@ impl<'a> ConditionalAccessEndpoint<'a> {
     }
 
     /// DELETE /api/v1/conditional-access/microsoft
+    ///
+    /// # Errors
+    /// A transport error can follow disconnection. Check the integration before
+    /// retrying.
     pub async fn disconnect_microsoft_entra(&self) -> Result<()> {
         let request = self
             .client

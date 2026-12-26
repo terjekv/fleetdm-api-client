@@ -185,43 +185,6 @@ impl UpdatePolicyRequest {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn conditional_access_is_preserved_in_policy_wire_types() {
-        let policy: Policy = serde_json::from_value(serde_json::json!({
-            "id": 1,
-            "name": "Encrypted",
-            "query": "SELECT 1",
-            "description": "",
-            "resolution": "",
-            "critical": true,
-            "conditional_access_enabled": true,
-            "created_at": "2025-01-01T00:00:00Z",
-            "updated_at": "2025-01-01T00:00:00Z"
-        }))
-        .unwrap();
-        assert!(policy.conditional_access_enabled());
-
-        let request = CreatePolicyRequest {
-            name: "Encrypted".into(),
-            query: "SELECT 1".into(),
-            description: String::new(),
-            resolution: None,
-            team_id: None,
-            platform: None,
-            critical: None,
-            conditional_access_enabled: Some(true),
-        };
-        assert_eq!(
-            serde_json::to_value(request).unwrap()["conditional_access_enabled"],
-            true
-        );
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListPoliciesResponse {
     #[serde(default)]
@@ -268,6 +231,7 @@ impl DeletePolicyResponse {
 }
 
 #[derive(Debug, Default, Clone)]
+#[must_use]
 pub struct ListPoliciesQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -321,11 +285,7 @@ impl ListPoliciesQuery {
             params.push(("order_key".to_string(), order_key.as_str().to_string()));
         }
         if let Some(order_direction) = self.order_direction {
-            let direction = match order_direction {
-                OrderDirection::Asc => "asc",
-                OrderDirection::Desc => "desc",
-            };
-            params.push(("order_direction".to_string(), direction.to_string()));
+            params.push(("order_direction".into(), order_direction.to_string()));
         }
         if let Some(team_id) = self.team_id {
             params.push(("team_id".to_string(), team_id.to_string()));
@@ -343,5 +303,42 @@ impl ListPoliciesQuery {
             self.order_direction.is_some(),
             false,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conditional_access_is_preserved_in_policy_wire_types() {
+        let policy: Policy = serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "name": "Encrypted",
+            "query": "SELECT 1",
+            "description": "",
+            "resolution": "",
+            "critical": true,
+            "conditional_access_enabled": true,
+            "created_at": "2025-01-01T00:00:00Z",
+            "updated_at": "2025-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        assert!(policy.conditional_access_enabled());
+
+        let request = CreatePolicyRequest {
+            name: "Encrypted".into(),
+            query: "SELECT 1".into(),
+            description: String::new(),
+            resolution: None,
+            team_id: None,
+            platform: None,
+            critical: None,
+            conditional_access_enabled: Some(true),
+        };
+        assert_eq!(
+            serde_json::to_value(request).unwrap()["conditional_access_enabled"],
+            true
+        );
     }
 }

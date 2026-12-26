@@ -1,69 +1,53 @@
-//! Session endpoint tests
+//! Exercise session deletion only on the run's dedicated user.
+use crate::{live_client, live_fixture};
+use fleetdm_api_client::{FleetClient, FleetError, Result};
+use serde::Deserialize;
+use std::collections::BTreeSet;
 
-use crate::live_client;
-use fleetdm_api_client::FleetClient;
-use fleetdm_api_client::Result;
+#[derive(Deserialize)]
+struct Session {
+    session_id: u64,
+}
+#[derive(Deserialize)]
+struct Sessions {
+    sessions: Vec<Session>,
+}
+
+async fn ids(client: &FleetClient, user: u64) -> Result<BTreeSet<u64>> {
+    let sessions: Sessions = client
+        .raw_api()
+        .ep_get_api_v1_fleet_users_by_id_sessions(user.to_string(), None)
+        .await?
+        .json()?;
+    Ok(sessions
+        .sessions
+        .into_iter()
+        .map(|s| s.session_id)
+        .collect())
+}
 
 #[tokio::test]
 async fn delete_session() -> Result<()> {
-    let client: FleetClient = live_client!();
-
-    // Create a disposable session by logging in again
-    let url = std::env::var("FLEET_URL").unwrap();
-    let email = std::env::var("FLEET_EMAIL").unwrap();
-    let password = std::env::var("FLEET_PASSWORD").unwrap();
-
-    let disposable = FleetClient::builder(&url)?
-        .login(&email, &password)
+    let client = live_client!();
+    let fixture = live_fixture!();
+    let before = ids(&client, fixture.user_id).await?;
+    let disposable = FleetClient::builder(crate::live::common::credentials()?.0)?
+        .login(
+            format!("{}@example.test", fixture.run_id),
+            &fixture.user_password,
+        )
         .await?
         .build();
-
-    // Get the current user's ID via /me
-    let me = disposable.auth().me().await?;
-    let user_id = me.user().id();
-
-    // List the user's sessions via raw_api
-    let sessions_json = client
-        .raw_api()
-        .ep_get_api_v1_fleet_users_by_id_sessions(user_id.to_string(), None)
-        .await?;
-
-    let sessions = sessions_json
-        .body()
-        .get("sessions")
-        .and_then(|s| s.as_array())
-        .expect("should have sessions array");
-
-    assert!(
-        sessions.len() >= 2,
-        "should have at least 2 sessions (main + disposable)"
-    );
-
-    // Find the last session (our disposable one) and delete it
-    let last_session_id = sessions
-        .last()
-        .and_then(|s| s.get("session_id"))
-        .and_then(|id| id.as_u64())
-        .expect("session should have session_id");
-
-    let deleted = client.sessions().delete(last_session_id).await?;
-    let _ = deleted.message();
-
-    // Verify the session count decreased
-    let after = client
-        .raw_api()
-        .ep_get_api_v1_fleet_users_by_id_sessions(user_id.to_string(), None)
-        .await?;
-    let after_sessions = after
-        .body()
-        .get("sessions")
-        .and_then(|s| s.as_array())
-        .expect("should have sessions array");
-
-    assert!(
-        after_sessions.len() < sessions.len(),
-        "session count should decrease after deletion"
-    );
-
+    assert_eq!(disposable.auth().me().await?.user().id(), fixture.user_id);
+    let after_login = ids(&client, fixture.user_id).await?;
+    let added: Vec<_> = after_login.difference(&before).copied().collect();
+    let [id] = added.as_slice() else {
+        return Err(FleetError::Config(
+            "cannot identify the new fixture session".into(),
+        ));
+    };
+    client.sessions().delete(*id).await?;
+    assert_eq!(ids(&client, fixture.user_id).await?, before);
+    client.auth().me().await?;
     Ok(())
 }

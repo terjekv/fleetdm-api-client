@@ -24,6 +24,10 @@ impl ApiRequestBody {
         Self::Json(value.into())
     }
 
+    /// Encode a typed request as a raw JSON body.
+    ///
+    /// # Errors
+    /// Returns a serialization error if the value cannot be represented in JSON.
     pub fn serialize_json(value: &impl Serialize) -> Result<Self> {
         Ok(Self::Json(serde_json::to_value(value)?))
     }
@@ -79,6 +83,7 @@ impl From<Value> for ApiRequestBody {
 }
 
 #[derive(Clone, Default)]
+#[must_use]
 pub struct ApiMultipartBody {
     fields: Vec<ApiMultipartField>,
 }
@@ -106,7 +111,7 @@ impl ApiMultipartBody {
             name: name.into(),
             filename: filename.into(),
             content_type: None,
-            bytes: bytes.into(),
+            bytes: bytes::Bytes::from(bytes.into()),
         });
         self
     }
@@ -122,7 +127,7 @@ impl ApiMultipartBody {
             name: name.into(),
             filename: filename.into(),
             content_type: Some(content_type.into()),
-            bytes: bytes.into(),
+            bytes: bytes::Bytes::from(bytes.into()),
         });
         self
     }
@@ -143,8 +148,11 @@ impl ApiMultipartBody {
                 } => {
                     validate_multipart_name(name)?;
                     validate_upload_filename(filename)?;
-                    let mut part =
-                        reqwest::multipart::Part::bytes(bytes.clone()).file_name(filename.clone());
+                    let mut part = reqwest::multipart::Part::stream_with_length(
+                        bytes.clone(),
+                        bytes.len() as u64,
+                    )
+                    .file_name(filename.clone());
                     if let Some(content_type) = content_type {
                         part = part.mime_str(content_type).map_err(|error| {
                             FleetError::Config(format!("invalid multipart content type: {error}"))
@@ -181,7 +189,7 @@ enum ApiMultipartField {
         name: String,
         filename: String,
         content_type: Option<String>,
-        bytes: Vec<u8>,
+        bytes: bytes::Bytes,
     },
 }
 
@@ -248,6 +256,8 @@ impl ApiResponse {
             .unwrap_or_else(|| decode_body(&self.bytes))
     }
 
+    /// # Errors
+    /// Returns a serialization error for invalid JSON or a mismatch with `T`.
     pub fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         Ok(serde_json::from_slice(&self.bytes)?)
     }

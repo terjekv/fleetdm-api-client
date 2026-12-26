@@ -72,18 +72,19 @@ def route_params(path: str) -> list[str]:
 def render_raw_api(routes: list[tuple[str, str]]) -> str:
     lines: list[str] = [
         "use crate::client::FleetClient;",
-        "use crate::error::{FleetError, Result};",
-        "use crate::http::{",
-        "    append_query, encode_path_segment, handle_response, read_limited_body, send_with_retry,",
-        "    MAX_RAW_RESPONSE_SIZE,",
-        "};",
+        "use crate::error::Result;",
+        "use crate::http::encode_path_segment;",
         "use crate::models::{ApiQuery, ApiRequestBody, ApiResponse};",
         "",
         "/// Generated authenticated transport wrappers for routes in docs/fleet-rest-api-main.md.",
         "///",
-        "/// Successful responses preserve status, headers, and bytes. Public authentication",
-        "/// routes are exposed through `FleetClient::builder(...).auth()` instead. Curated",
-        "/// endpoint modules remain the preferred API for supported workflows.",
+        "/// Successful responses preserve status, headers, and bytes. For pre-login",
+        "/// operations use the unauthenticated builder's auth accessor.",
+        "///",
+        "/// # Errors",
+        "/// Invalid path components and multipart fields fail before sending.",
+        "/// Transport failures, HTTP errors and bodies above 64 MiB return",
+        "/// [FleetError](crate::FleetError). Only HTTP 429 is eligible for retry.",
         "pub struct RawApiEndpoint<'a> {",
         "    client: &'a FleetClient,",
         "}",
@@ -100,34 +101,7 @@ def render_raw_api(routes: list[tuple[str, str]]) -> str:
         "        query: Option<ApiQuery<'_>>,",
         "        body: Option<&ApiRequestBody>,",
         "    ) -> Result<ApiResponse> {",
-        "        let path = append_query(path, query);",
-        "        let send_once = || async {",
-        "            let mut request = self.client.request(method.clone(), &path)?;",
-        "            if let Some(b) = body {",
-        "                request = b.apply(request)?;",
-        "            }",
-        "            request.send().await.map_err(Into::into)",
-        "        };",
-        "        let response = if let Some(policy) = self.client.retry_policy() {",
-        "            send_with_retry(policy, send_once).await?",
-        "        } else {",
-        "            send_once().await?",
-        "        };",
-        "",
-        "        if !response.status().is_success() {",
-        "            let result: Result<serde_json::Value> = handle_response(response).await;",
-        "            return match result {",
-        "                Err(error) => Err(error),",
-        "                Ok(_) => Err(FleetError::Http(",
-        "                    \"error response unexpectedly decoded as success\".into(),",
-        "                )),",
-        "            };",
-        "        }",
-        "",
-        "        let status = response.status();",
-        "        let headers = response.headers().clone();",
-        "        let bytes = read_limited_body(response, MAX_RAW_RESPONSE_SIZE).await?;",
-        "        Ok(ApiResponse::from_parts(status, headers, bytes))",
+        "        crate::http::send_raw(self.client, method, path, query, body).await",
         "    }",
     ]
     used: set[str] = set()
@@ -142,6 +116,9 @@ def render_route(lines: list[str], method: str, path: str, name: str) -> None:
     has_body = method in {"POST", "PATCH", "PUT", "DELETE"}
     lines.append("")
     lines.append(f"    /// `{method} {path}`")
+    lines.append("    ///")
+    lines.append("    /// # Errors")
+    lines.append("    /// See [raw request errors](RawApiEndpoint#errors).")
     lines.append(f"    pub async fn {name}(")
     lines.append("        &self,")
     for param in params:
@@ -152,10 +129,9 @@ def render_route(lines: list[str], method: str, path: str, name: str) -> None:
     lines.append("    ) -> Result<ApiResponse> {")
     send_body = "body" if has_body else "None"
     if params:
-        lines.append(f"        let mut path = \"{path}\".to_string();")
-        for param in params:
-            lines.append(f"        let {param}_encoded = encode_path_segment({param}.as_ref());")
-            lines.append(f'        path = path.replace(":{param}", &{param}_encoded);')
+        template = re.sub(r":([a-zA-Z0-9_]+)", "{}", path)
+        arguments = ", ".join(f"encode_path_segment({param}.as_ref())?" for param in params)
+        lines.append(f'        let path = format!("{template}", {arguments});')
         lines.append(f"        self.send(reqwest::Method::{method}, &path, query, {send_body}).await")
     else:
         lines.append(f"        self.send(reqwest::Method::{method}, \"{path}\", query, {send_body})")

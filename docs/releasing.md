@@ -41,7 +41,7 @@ Before tagging:
 1. Set the package version in `Cargo.toml` and update `Cargo.lock`.
 2. Move user-visible changes from `Unreleased` into a dated
    `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`.
-3. Update the dependency version shown in `README.md`.
+3. Update the dependency version in `README.md` and both `src/lib.rs` snippets.
 4. Run the release checks:
 
    ```bash
@@ -76,7 +76,7 @@ git push origin vX.Y.Z
 `.github/workflows/release.yml` then:
 
 1. verifies strict `vX.Y.Z` syntax and exact `main` provenance;
-2. checks that the tag, Cargo metadata, README, and changelog agree;
+2. checks that the tag, Cargo metadata, installation snippets and changelog agree;
 3. invokes the complete reusable CI workflow;
 4. requests a short-lived crates.io token over GitHub OIDC;
 5. publishes the crate with `Cargo.lock` enforced; and

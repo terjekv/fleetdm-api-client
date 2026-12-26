@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-// MDM Apple Certificate (existing)
+/// Public Fleet certificate chain. Legacy responses may include a key.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Certificate {
     certificate_chain: String,
-    private_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    private_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certificate: Option<String>,
 }
@@ -13,8 +14,13 @@ impl Certificate {
     pub fn certificate_chain(&self) -> &str {
         &self.certificate_chain
     }
+    /// Returns an empty string for a public chain without a key.
     pub fn private_key(&self) -> &str {
-        &self.private_key
+        self.private_key.as_deref().unwrap_or_default()
+    }
+    /// Private key only if explicitly returned by an older server.
+    pub fn private_key_opt(&self) -> Option<&str> {
+        self.private_key.as_deref()
     }
     pub fn certificate(&self) -> Option<&str> {
         self.certificate.as_deref()
@@ -294,11 +300,26 @@ impl ListCertificateAuthoritiesResponse {
     }
 }
 
-// Certificate Template models
+// The pinned template examples quote the ID. Modern servers send a number.
+fn deserialize_authority_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Id {
+        Number(u64),
+        Decimal(String),
+    }
+    match Id::deserialize(deserializer)? {
+        Id::Number(id) => Ok(id),
+        Id::Decimal(text) => text.parse().map_err(serde::de::Error::custom),
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CertificateTemplate {
     pub id: u64,
     pub name: String,
+    #[serde(deserialize_with = "deserialize_authority_id")]
     pub certificate_authority_id: u64,
     pub certificate_authority_name: String,
     pub subject_name: String,

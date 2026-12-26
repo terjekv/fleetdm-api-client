@@ -1,6 +1,5 @@
 use crate::client::FleetClient;
 use crate::error::Result;
-use crate::http::handle_response_with_retry;
 use crate::models::label::*;
 use crate::retry::RetryPolicy;
 
@@ -47,6 +46,10 @@ impl LabelsEndpoint {
     }
 
     /// Delete a label by ID
+    ///
+    /// # Errors
+    /// Fleet may report a missing label or deny access. Verify the label state after
+    /// a timeout before repeating the deletion.
     pub async fn delete(&self, label_id: u64) -> Result<DeleteLabelResponse> {
         let path = crate::paths::label_delete(label_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
@@ -55,6 +58,7 @@ impl LabelsEndpoint {
 }
 
 /// Builder for constructing list labels queries
+#[must_use]
 pub struct ListLabelsBuilder<'a> {
     client: &'a FleetClient,
     query: ListLabelsQuery,
@@ -135,27 +139,12 @@ impl<'a> ListLabelsBuilder<'a> {
         let params = self.query.to_query_params();
         let path = crate::http::append_query_params(crate::paths::LABELS, &params);
 
-        // Determine which retry policy to use
-        let retry_policy = match self.retry_override {
-            Some(Some(ref policy)) => Some(policy), // Explicit override
-            Some(None) => None,                     // Explicitly disabled
-            None => self.client.retry_policy(),     // Use client default
+        let retry_policy = match &self.retry_override {
+            Some(policy) => policy.as_ref(),
+            None => self.client.retry_policy(),
         };
-
-        if let Some(policy) = retry_policy {
-            // Use retry logic
-            let client = self.client;
-            let path_clone = path.clone();
-            handle_response_with_retry(policy, || async {
-                let req = client.request(reqwest::Method::GET, &path_clone)?;
-                req.send().await.map_err(Into::into)
-            })
-            .await
-        } else {
-            // No retry logic
-            let request = self.client.request(reqwest::Method::GET, &path)?;
-            crate::http::send_request(request, self.client.retry_policy()).await
-        }
+        let request = self.client.request(reqwest::Method::GET, &path)?;
+        crate::http::send_request(request, retry_policy).await
     }
 }
 

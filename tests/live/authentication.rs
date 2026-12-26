@@ -1,23 +1,17 @@
 //! Authentication endpoint tests
 
+use crate::live::common::credentials;
 use crate::live_client;
+use crate::support::fixture_password;
+use fleetdm_api_client::models::ApiRequestBody;
 use fleetdm_api_client::models::user::CreateUserRequest;
 use fleetdm_api_client::{FleetClient, FleetError, Result, RetryPolicy};
-use std::env;
 
 /// Test login with email/password via FleetClient::builder().login()
 #[tokio::test]
 async fn login_with_credentials() -> Result<()> {
     // This test uses the raw login method instead of the cached client
-    let Some(url) = env::var("FLEET_URL").ok() else {
-        return Ok(());
-    };
-    let Some(email) = env::var("FLEET_EMAIL").ok() else {
-        return Ok(());
-    };
-    let Some(password) = env::var("FLEET_PASSWORD").ok() else {
-        return Ok(());
-    };
+    let (url, email, password) = credentials()?;
 
     // Test login
     let client = FleetClient::builder(&url)?
@@ -40,13 +34,11 @@ async fn login_with_credentials() -> Result<()> {
 /// Test login with invalid credentials should fail
 #[tokio::test]
 async fn login_with_invalid_credentials() -> Result<()> {
-    let Some(url) = env::var("FLEET_URL").ok() else {
-        return Ok(());
-    };
+    let (url, _, _) = credentials()?;
 
     // Test login with invalid credentials
     let result = FleetClient::builder(&url)?
-        .login("invalid@example.com", "wrongpassword")
+        .login("invalid@example.test", fixture_password()?)
         .await;
 
     assert!(
@@ -94,15 +86,7 @@ async fn get_me() -> Result<()> {
 #[tokio::test]
 async fn logout() -> Result<()> {
     // Create a fresh client for this test since logout invalidates the token
-    let Some(url) = env::var("FLEET_URL").ok() else {
-        return Ok(());
-    };
-    let Some(email) = env::var("FLEET_EMAIL").ok() else {
-        return Ok(());
-    };
-    let Some(password) = env::var("FLEET_PASSWORD").ok() else {
-        return Ok(());
-    };
+    let (url, email, password) = credentials()?;
 
     let client = FleetClient::builder(&url)?
         .with_retry_policy(RetryPolicy::aggressive())
@@ -114,107 +98,116 @@ async fn logout() -> Result<()> {
     let me_before = client.auth().me().await?;
     assert!(me_before.user().id() > 0);
 
-    // Logout
-    let _logout_response = client.auth().logout().await?;
-
-    // After logout, the token should be invalid
-    // However, since our client still has the token, we can't easily test this
-    // without making a new request with the same token
-    // In practice, the server has invalidated the session
-
+    client.auth().logout().await?;
+    assert!(matches!(
+        client.auth().me().await,
+        Err(FleetError::Authentication(_))
+    ));
     Ok(())
 }
 
-/// Test PATCH /api/v1/fleet/change_password - Change password for authenticated user
+#[derive(PartialEq)]
+enum PasswordCase {
+    Change,
+    RejectWrongPassword,
+    RequiredReset,
+}
+
+// Only exercise password changes on accounts created by this test. Capture errors
+// before cleanup so an API failure does not strand the account.
+async fn exercise_password(client: &FleetClient, case: PasswordCase) -> Result<()> {
+    let url = credentials()?.0;
+    let email = format!(
+        "password-{}@example.test",
+        chrono::Utc::now().timestamp_micros()
+    );
+    let initial = fixture_password()?;
+    let replacement = fixture_password()?;
+    let created = client
+        .users()
+        .create(CreateUserRequest {
+            name: "Password fixture".into(),
+            email: email.clone(),
+            password: Some(initial.clone()),
+            global_role: Some("observer".into()),
+            sso_enabled: Some(false),
+            api_only: Some(false),
+            teams: None,
+        })
+        .await?;
+    let user_id = created.user().id();
+    let result = async {
+        let required = case == PasswordCase::RequiredReset;
+        if created.user().force_password_reset() != required {
+            let body = ApiRequestBody::json(serde_json::json!({"require": required}));
+            client
+                .raw_api()
+                .ep_post_api_v1_fleet_users_by_id_require_password_reset(
+                    user_id.to_string(),
+                    None,
+                    Some(&body),
+                )
+                .await?;
+        }
+        let user = FleetClient::builder(&url)?
+            .login(&email, initial.clone())
+            .await?
+            .build();
+        match case {
+            PasswordCase::Change => {
+                user.auth().change_password(initial, &replacement).await?;
+            }
+            PasswordCase::RequiredReset => {
+                user.auth()
+                    .perform_required_password_reset(&replacement)
+                    .await?;
+            }
+            PasswordCase::RejectWrongPassword => {
+                return match user
+                    .auth()
+                    .change_password(fixture_password()?, replacement)
+                    .await
+                {
+                    Err(FleetError::Validation(message))
+                        if message.contains("old_password") || message.contains("old password") =>
+                    {
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                    Ok(_) => Err(FleetError::Config("wrong password was accepted".into())),
+                };
+            }
+        }
+        let authenticated = FleetClient::builder(&url)?
+            .login(email, replacement)
+            .await?
+            .build();
+        let me = authenticated.auth().me().await?;
+        if me.user().id() != user_id || me.user().force_password_reset() {
+            return Err(FleetError::Config(
+                "password change was not confirmed".into(),
+            ));
+        }
+        Ok(())
+    }
+    .await;
+    client.users().delete(user_id).await?;
+    result
+}
+
 #[tokio::test]
 async fn change_password() -> Result<()> {
-    let client: FleetClient = live_client!();
-
-    // Create a test user to change password for
-    let timestamp = chrono::Utc::now().timestamp();
-    let test_email = format!("changepass-{}@example.com", timestamp);
-    let initial_password = "InitialPassword123!";
-    let new_password = "NewPassword456!";
-
-    let create_req = CreateUserRequest {
-        name: "Change Password Test".to_string(),
-        email: test_email.clone(),
-        password: Some(initial_password.to_string()),
-        global_role: Some("observer".to_string()),
-        sso_enabled: Some(false),
-        api_only: Some(false),
-        teams: None,
-    };
-
-    let created = client.users().create(create_req).await?;
-    let user_id = created.user().id();
-
-    // Login as the test user
-    let url = env::var("FLEET_URL").unwrap();
-    let test_client = FleetClient::builder(&url)?
-        .with_retry_policy(RetryPolicy::aggressive())
-        .login(&test_email, initial_password)
-        .await?
-        .build();
-
-    // Change password
-    let change_result = test_client
-        .auth()
-        .change_password(initial_password, new_password)
-        .await;
-
-    // Clean up first
-    client.users().delete(user_id).await?;
-
-    // Now check the result
-    match change_result {
-        Ok(_) => {
-            // Password changed successfully
-        }
-        Err(FleetError::Authentication(msg)) => {
-            // If password reset is required, that's expected behavior
-            if msg.contains("password reset required") {
-                return Ok(());
-            }
-            panic!("Unexpected authentication error: {}", msg);
-        }
-        Err(e) => {
-            panic!(
-                "change password should succeed or require password reset: {:?}",
-                e
-            );
-        }
-    }
-
-    // Verify we can login with new password
-    let _login_with_new_password = FleetClient::builder(&url)?
-        .login(&test_email, new_password)
-        .await;
-
-    // Note: This might fail because we deleted the user, but if change_password worked,
-    // the password was changed before deletion
-    // In a real scenario without deletion, this would work
-
-    Ok(())
+    exercise_password(&live_client!(), PasswordCase::Change).await
 }
 
-/// Test PATCH /api/v1/fleet/change_password with wrong old password should fail
 #[tokio::test]
 async fn change_password_wrong_old_password() -> Result<()> {
-    let client: FleetClient = live_client!();
+    exercise_password(&live_client!(), PasswordCase::RejectWrongPassword).await
+}
 
-    // Try to change password with wrong old password
-    let result = client
-        .auth()
-        .change_password("WrongOldPassword!", "NewPassword123!")
-        .await;
-
-    assert!(
-        result.is_err(),
-        "change password with wrong old password should fail"
-    );
-
-    Ok(())
+#[tokio::test]
+async fn perform_required_password_reset() -> Result<()> {
+    exercise_password(&live_client!(), PasswordCase::RequiredReset).await
 }
 
 /// Test POST /api/v1/fleet/forgot_password - Send password reset email
@@ -224,12 +217,12 @@ async fn forgot_password() -> Result<()> {
 
     // Create a test user
     let timestamp = chrono::Utc::now().timestamp();
-    let test_email = format!("forgot-{}@example.com", timestamp);
+    let test_email = format!("forgot-{}@example.test", timestamp);
 
     let create_req = CreateUserRequest {
         name: "Forgot Password Test".to_string(),
         email: test_email.clone(),
-        password: Some("TestPassword123!".to_string()),
+        password: Some(fixture_password()?),
         global_role: Some("observer".to_string()),
         sso_enabled: Some(false),
         api_only: Some(false),
@@ -240,33 +233,27 @@ async fn forgot_password() -> Result<()> {
 
     // Request password reset
     // This may fail if email is not configured on the server
-    let public_builder = FleetClient::builder(env::var("FLEET_URL").expect("FLEET_URL set"))?;
+    let public_builder = FleetClient::builder(credentials()?.0)?;
     let result = public_builder.auth().forgot_password(&test_email).await;
 
     // Clean up
     client.users().delete(created.user().id()).await?;
 
     match result {
-        Ok(_) => {
-            // Email is configured, request succeeded
+        Ok(_) => Ok(()),
+        Err(FleetError::Api {
+            status: 500,
+            response,
+            ..
+        }) if response
+            .errors
+            .iter()
+            .any(|e| e.reason.contains("email not configured")) =>
+        {
+            Ok(())
         }
-        Err(FleetError::Api { message, .. }) => {
-            // Email not configured is acceptable for testing
-            if message.contains("email not configured")
-                || message.contains("SMTP")
-                || message.contains("SES")
-            {
-                return Ok(());
-            }
-            // Other API errors - feature might not be configured
-            return Ok(());
-        }
-        Err(e) => {
-            return Err(e);
-        }
+        Err(error) => Err(error),
     }
-
-    Ok(())
 }
 
 /// Test POST /api/v1/fleet/reset_password
@@ -274,58 +261,23 @@ async fn forgot_password() -> Result<()> {
 #[tokio::test]
 async fn reset_password_invalid_token() -> Result<()> {
     // Test with invalid token - should fail
-    let public_builder = FleetClient::builder(env::var("FLEET_URL").expect("FLEET_URL set"))?;
+    let public_builder = FleetClient::builder(credentials()?.0)?;
+    let new_password = fixture_password()?;
     let result = public_builder
         .auth()
-        .reset_password("NewPassword123!", "NewPassword123!", "InvalidToken")
+        .reset_password(&new_password, &new_password, fixture_password()?)
         .await;
-
-    assert!(
-        result.is_err(),
-        "reset password with invalid token should fail"
-    );
-
-    Ok(())
-}
-
-/// Test POST /api/v1/fleet/perform_required_password_reset
-/// This requires the user to have force_password_reset=true
-#[tokio::test]
-async fn perform_required_password_reset() -> Result<()> {
-    let client: FleetClient = live_client!();
-
-    // Create a test user with force_password_reset
-    let timestamp = chrono::Utc::now().timestamp();
-    let test_email = format!("forcereset-{}@example.com", timestamp);
-    let initial_password = "InitialPassword123!";
-
-    let create_req = CreateUserRequest {
-        name: "Force Reset Test".to_string(),
-        email: test_email.clone(),
-        password: Some(initial_password.to_string()),
-        global_role: Some("observer".to_string()),
-        sso_enabled: Some(false),
-        api_only: Some(false),
-        teams: None,
-    };
-
-    let created = client.users().create(create_req).await?;
-    let user_id = created.user().id();
-
-    // TODO: We need to set force_password_reset=true on the user
-    // This might require an admin API endpoint to force this flag
-    // For now, we'll skip the actual test execution if the user doesn't have the flag
-
-    // Clean up
-    client.users().delete(user_id).await?;
-
+    assert!(matches!(
+        result,
+        Err(FleetError::Validation(_) | FleetError::BadRequest(_) | FleetError::Authentication(_))
+    ));
     Ok(())
 }
 
 /// Test GET /api/v1/fleet/sso - Get SSO configuration
 #[tokio::test]
 async fn get_sso_config() -> Result<()> {
-    let public_builder = FleetClient::builder(env::var("FLEET_URL").expect("FLEET_URL set"))?;
+    let public_builder = FleetClient::builder(credentials()?.0)?;
     let sso_config = public_builder.auth().sso_config().await?;
 
     // SSO may or may not be configured
@@ -343,7 +295,7 @@ async fn get_sso_config() -> Result<()> {
 #[tokio::test]
 async fn initiate_sso() -> Result<()> {
     // Try to initiate SSO
-    let public_builder = FleetClient::builder(env::var("FLEET_URL").expect("FLEET_URL set"))?;
+    let public_builder = FleetClient::builder(credentials()?.0)?;
     let result = public_builder.auth().initiate_sso("/hosts/manage").await;
 
     match result {
@@ -370,7 +322,7 @@ async fn initiate_sso() -> Result<()> {
 #[tokio::test]
 async fn sso_callback_invalid() -> Result<()> {
     // Test with invalid SAML response - should fail
-    let public_builder = FleetClient::builder(env::var("FLEET_URL").expect("FLEET_URL set"))?;
+    let public_builder = FleetClient::builder(credentials()?.0)?;
     let result = public_builder
         .auth()
         .sso_callback("InvalidSAMLResponse", None)
@@ -387,15 +339,7 @@ async fn sso_callback_invalid() -> Result<()> {
 /// Test full authentication flow: login, me, logout
 #[tokio::test]
 async fn full_auth_flow() -> Result<()> {
-    let Some(url) = env::var("FLEET_URL").ok() else {
-        return Ok(());
-    };
-    let Some(email) = env::var("FLEET_EMAIL").ok() else {
-        return Ok(());
-    };
-    let Some(password) = env::var("FLEET_PASSWORD").ok() else {
-        return Ok(());
-    };
+    let (url, email, password) = credentials()?;
 
     // 1. Login
     let client = FleetClient::builder(&url)?
@@ -519,7 +463,10 @@ async fn create_and_delete_sso_user() -> Result<()> {
 
     // Verify the user is deleted
     let get_result = client.users().get(created.user().id()).await;
-    assert!(get_result.is_err(), "getting deleted SSO user should fail");
+    assert!(matches!(
+        get_result,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
 
     Ok(())
 }

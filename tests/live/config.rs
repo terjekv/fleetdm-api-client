@@ -23,17 +23,8 @@ async fn get_enroll_secrets() -> Result<()> {
 
     let secrets = client.config().get_enroll_secrets().await?;
 
-    // Enroll secrets may be empty or null, but the call should succeed
-    // Just verify we got a valid response structure
-    if let Some(secret_list) = secrets.secrets() {
-        // If secrets exist, they should be valid
-        for secret in secret_list.iter().take(1) {
-            assert!(
-                !secret.secret().is_empty(),
-                "each secret should have a value"
-            );
-        }
-    }
+    let list = secrets.secrets().expect("missing enrollment spec");
+    assert!(list.iter().all(|secret| !secret.secret().is_empty()));
 
     Ok(())
 }

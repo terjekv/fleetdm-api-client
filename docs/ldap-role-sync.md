@@ -40,7 +40,7 @@ Required Fleet settings:
 
 Required LDAP settings:
 
-- `LDAP_URL`
+- `LDAP_URL` requires `ldaps://` and a trusted server certificate.
 - `LDAP_BIND_DN`
 - `LDAP_BIND_PASSWORD`
 - `LDAP_GROUP_MEMBER_ATTRIBUTE`
@@ -76,6 +76,15 @@ The example escapes usernames as LDAP DN values or search-filter assertion
 values before substituting `{username}`. The surrounding template remains
 administrator-controlled configuration and must be a valid DN or LDAP filter.
 
+## Reconciliation
+
+The example resolves every configured group and user before planning writes.
+An empty membership attribute, an ambiguous lookup, a missing email, duplicate
+identities or a conflict with a local Fleet user stops the run. The Fleet
+lookup starts at page zero and uses email ordering. Cleanup requires a
+nonempty desired set. Fleet writes are separate requests and can still fail
+partway through the plan.
+
 ## Cleanup and scheduling
 
 Cleanup is disabled by default. Enabling it deletes every SSO-enabled Fleet user
@@ -101,7 +110,7 @@ rotation in production.
 
 ## Security notes
 
-- Prefer LDAPS and validate the LDAP server trust configuration.
+- Validate the LDAP server trust configuration and use a nonempty bind password.
 - Keep the LDAP bind account and Fleet token least-privileged.
 - Supply secrets through a secret manager rather than a checked-in shell file.
 - Review output handling because email addresses and group DNs are logged.

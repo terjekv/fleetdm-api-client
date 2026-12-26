@@ -56,6 +56,10 @@ impl<'a> InvitationsEndpoint<'a> {
     }
 
     /// Delete an invitation
+    ///
+    /// # Errors
+    /// Fleet may report a missing invitation or deny access. Verify the invitation
+    /// state after a timeout before repeating the deletion.
     pub async fn delete(&self, invite_id: u64) -> Result<()> {
         let path = paths::invite(invite_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
@@ -64,6 +68,7 @@ impl<'a> InvitationsEndpoint<'a> {
 }
 
 /// Builder for listing invitations
+#[must_use]
 pub struct ListInvitationsBuilder<'a> {
     client: &'a FleetClient,
     order_key: Option<String>,

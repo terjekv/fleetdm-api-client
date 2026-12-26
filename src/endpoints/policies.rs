@@ -48,6 +48,10 @@ impl PoliciesEndpoint {
     }
 
     /// Delete a policy by ID
+    ///
+    /// # Errors
+    /// Fleet may report a missing policy or deny access. Verify the policy state
+    /// after a timeout before repeating the deletion.
     pub async fn delete(&self, policy_id: u64) -> Result<()> {
         let path = format!("{}/delete", crate::paths::POLICIES);
         let body = serde_json::json!({
@@ -102,6 +106,9 @@ impl PoliciesEndpoint {
     }
 
     /// Delete team policies by IDs
+    ///
+    /// # Errors
+    /// Rejects empty policy ID lists. Check which policies remain after a timeout.
     pub async fn delete_team(&self, team_id: u64, policy_ids: Vec<u64>) -> Result<()> {
         if policy_ids.is_empty() {
             return Err(crate::FleetError::Validation(
@@ -116,6 +123,7 @@ impl PoliciesEndpoint {
 }
 
 /// Builder for constructing list policies queries
+#[must_use]
 pub struct ListPoliciesBuilder<'a> {
     client: &'a FleetClient,
     query: ListPoliciesQuery,
@@ -164,6 +172,7 @@ impl<'a> ListPoliciesBuilder<'a> {
 }
 
 /// Builder for listing team policies
+#[must_use]
 pub struct ListTeamPoliciesBuilder<'a> {
     client: &'a FleetClient,
     team_id: u64,

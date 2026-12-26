@@ -2,6 +2,7 @@
 // Integration test entrypoint for live suite
 #[path = "live/mod.rs"]
 mod live;
+mod support;
 
 /// Obtain an authenticated client. The live test target requires the `live-tests` feature.
 #[macro_export]

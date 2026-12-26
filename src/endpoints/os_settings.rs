@@ -117,7 +117,7 @@ impl<'a> OsSettingsEndpoint<'a> {
     /// Get a configuration profile by UUID.
     pub async fn get_profile(&self, profile_uuid: &str) -> Result<GetConfigurationProfileResponse> {
         validate_profile_uuid(profile_uuid)?;
-        let path = paths::configuration_profile(profile_uuid);
+        let path = paths::configuration_profile(profile_uuid)?;
         let request = self.client.request(reqwest::Method::GET, &path)?;
         crate::http::send_request(request, self.client.retry_policy()).await
     }
@@ -125,7 +125,7 @@ impl<'a> OsSettingsEndpoint<'a> {
     /// Download the original configuration-profile file.
     pub async fn download_profile(&self, profile_uuid: &str) -> Result<FileDownload> {
         validate_profile_uuid(profile_uuid)?;
-        let base = paths::configuration_profile(profile_uuid);
+        let base = paths::configuration_profile(profile_uuid)?;
         let path = crate::http::append_query(&base, Some(&[("alt", "media")]));
         let request = self.client.request(reqwest::Method::GET, &path)?;
         let response =
@@ -139,15 +139,19 @@ impl<'a> OsSettingsEndpoint<'a> {
         profile_uuid: &str,
     ) -> Result<ConfigurationProfileStatus> {
         validate_profile_uuid(profile_uuid)?;
-        let path = paths::configuration_profile_status(profile_uuid);
+        let path = paths::configuration_profile_status(profile_uuid)?;
         let request = self.client.request(reqwest::Method::GET, &path)?;
         crate::http::send_request(request, self.client.retry_policy()).await
     }
 
     /// Delete a configuration profile by UUID.
+    ///
+    /// # Errors
+    /// Rejects invalid profile identifiers locally. Check the profile list after a
+    /// timeout.
     pub async fn delete_profile(&self, profile_uuid: &str) -> Result<()> {
         validate_profile_uuid(profile_uuid)?;
-        let path = paths::configuration_profile(profile_uuid);
+        let path = paths::configuration_profile(profile_uuid)?;
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
         crate::http::send_empty_request(request, self.client.retry_policy()).await
     }

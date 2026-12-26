@@ -21,7 +21,10 @@ the authenticated `FleetClient`.
 
 The built-in `reqwest::Client` uses a 30-second timeout, Rustls through the
 selected `reqwest` feature set, and a no-redirect policy. Supplying a custom
-client transfers responsibility for those settings to the caller.
+client transfers responsibility for those settings to the caller. An explicit
+builder `timeout()` overrides the request timeout in either builder order.
+Cloned clients share immutable state, including the validated, sensitive
+authorization header.
 
 ## Shared HTTP transport
 
@@ -38,7 +41,12 @@ client transfers responsibility for those settings to the caller.
 Endpoint modules should not call `reqwest::Client` directly or duplicate status
 handling. Mutations whose successful body has no semantic value use the shared
 empty-response path so Fleet version differences between empty and informational
-success bodies remain compatible.
+success bodies remain compatible. The sender ignores the successful body.
+
+Prepared JSON and byte requests can be cloned for HTTP 429 retries. Multipart
+requests rebuild the form with shared bytes or reopen a package file for each
+attempt. The same sender handles generated wrappers and curated methods.
+Builders that offer `no_retry()` override the client policy for that call.
 
 ## Curated endpoints and models
 

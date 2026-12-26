@@ -125,6 +125,8 @@ impl CreateReportRequest {
         }
     }
 
+    /// # Errors
+    /// Rejects blank names or queries and conflicting label filters.
     pub fn validate(&self) -> crate::error::Result<()> {
         if self.name.trim().is_empty() || self.query.trim().is_empty() {
             return Err(crate::error::FleetError::Validation(
@@ -169,6 +171,8 @@ pub struct UpdateReportRequest {
 }
 
 impl UpdateReportRequest {
+    /// # Errors
+    /// Rejects empty updates, blank names or queries and conflicting label filters.
     pub fn validate(&self) -> crate::error::Result<()> {
         if self.name.is_none()
             && self.query.is_none()
@@ -278,8 +282,28 @@ impl ListReportsResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "ReportEnvelope")]
 pub struct GetReportResponse {
     report: Report,
+}
+
+#[derive(Deserialize)]
+struct ReportEnvelope {
+    report: Option<Report>,
+    query: Option<Report>,
+}
+
+impl TryFrom<ReportEnvelope> for GetReportResponse {
+    type Error = &'static str;
+
+    fn try_from(wire: ReportEnvelope) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            report: wire
+                .report
+                .or(wire.query)
+                .ok_or("missing report or query")?,
+        })
+    }
 }
 
 impl GetReportResponse {
@@ -312,6 +336,7 @@ impl DeleteReportsResponse {
 }
 
 #[derive(Debug, Default, Clone)]
+#[must_use]
 pub struct ListReportsQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -377,11 +402,7 @@ impl ListReportsQuery {
             params.push(("order_key".to_string(), order_key.as_str().to_string()));
         }
         if let Some(order_direction) = self.order_direction {
-            let direction = match order_direction {
-                OrderDirection::Asc => "asc",
-                OrderDirection::Desc => "desc",
-            };
-            params.push(("order_direction".to_string(), direction.to_string()));
+            params.push(("order_direction".into(), order_direction.to_string()));
         }
         if let Some(fleet_id) = self.fleet_id {
             params.push(("fleet_id".to_string(), fleet_id.to_string()));

@@ -96,7 +96,10 @@ async fn label_lifecycle() -> Result<()> {
 
     // Verify deleted
     let get_after = client.labels().get(label_id).await;
-    assert!(get_after.is_err(), "deleted label should not be fetchable");
+    assert!(matches!(
+        get_after,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
 
     Ok(())
 }

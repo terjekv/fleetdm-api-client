@@ -128,6 +128,17 @@ impl RetryPolicy {
     /// - Capped at max_delay
     /// - Optionally adds random jitter (0-25% of calculated delay)
     pub(crate) fn calculate_delay(&self, attempt: u32) -> Duration {
+        self.delay_with_jitter(
+            attempt,
+            if self.use_jitter {
+                fastrand::f64()
+            } else {
+                0.0
+            },
+        )
+    }
+
+    fn delay_with_jitter(&self, attempt: u32, sample: f64) -> Duration {
         let multiplier = 2u32.checked_pow(attempt).unwrap_or(u32::MAX);
         let mut delay = self.base_delay.saturating_mul(multiplier);
 
@@ -138,7 +149,7 @@ impl RetryPolicy {
 
         // Add jitter if enabled (0-25% random variation)
         if self.use_jitter {
-            let jitter_factor = fastrand::f64() * 0.25;
+            let jitter_factor = sample * 0.25;
             let jitter = delay.as_millis() as f64 * jitter_factor;
             delay = delay.saturating_add(Duration::from_millis(jitter as u64));
         }
@@ -165,7 +176,7 @@ impl RetryPolicy {
         Some(
             retry_at
                 .duration_since(SystemTime::now())
-                .unwrap_or_default()
+                .ok()?
                 .min(self.max_delay),
         )
     }
@@ -207,6 +218,26 @@ mod tests {
         let policy = RetryPolicy::none();
         assert_eq!(policy.max_retries, 0);
         assert!(!policy.respect_retry_after);
+    }
+
+    #[test]
+    fn jitter_varies_at_a_fixed_attempt_and_respects_the_cap() {
+        let mut policy = RetryPolicy::conservative();
+        policy.use_jitter = true;
+        policy.base_delay = Duration::from_secs(10);
+        assert_eq!(policy.delay_with_jitter(0, 0.0), policy.base_delay);
+        assert_eq!(policy.delay_with_jitter(0, 0.8), Duration::from_secs(12));
+        assert_eq!(policy.delay_with_jitter(2, 0.8), policy.max_delay);
+    }
+
+    #[test]
+    fn expired_dates_fall_back_but_explicit_zero_is_valid() {
+        let policy = RetryPolicy::conservative();
+        assert_eq!(
+            policy.parse_retry_after("Sun, 06 Nov 1994 08:49:37 GMT"),
+            None
+        );
+        assert_eq!(policy.parse_retry_after("0"), Some(Duration::ZERO));
     }
 
     #[test]

@@ -119,7 +119,10 @@ async fn delete_policy() -> Result<()> {
     client.policies().delete(created.policy().id()).await?;
 
     let get_result = client.policies().get(created.policy().id()).await;
-    assert!(get_result.is_err(), "getting deleted policy should fail");
+    assert!(matches!(
+        get_result,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
 
     Ok(())
 }

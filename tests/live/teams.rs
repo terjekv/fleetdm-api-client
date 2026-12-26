@@ -157,7 +157,10 @@ async fn delete_team() -> Result<()> {
     client.fleets().delete(created.fleet().id()).await?;
 
     let get_result = client.fleets().get(created.fleet().id()).await;
-    assert!(get_result.is_err(), "getting deleted team should fail");
+    assert!(matches!(
+        get_result,
+        Err(fleetdm_api_client::FleetError::NotFound(_))
+    ));
 
     Ok(())
 }

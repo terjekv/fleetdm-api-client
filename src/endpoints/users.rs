@@ -44,6 +44,10 @@ impl UsersEndpoint {
     }
 
     /// Delete a user by ID
+    ///
+    /// # Errors
+    /// Fleet may report a missing user or deny access. Verify the user state after a
+    /// timeout before repeating the deletion.
     pub async fn delete(&self, user_id: u64) -> Result<DeleteUserResponse> {
         let path = crate::paths::user(user_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
@@ -52,6 +56,7 @@ impl UsersEndpoint {
 }
 
 /// Builder for constructing list users queries
+#[must_use]
 pub struct ListUsersBuilder<'a> {
     client: &'a FleetClient,
     query: ListUsersQuery,

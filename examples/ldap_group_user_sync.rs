@@ -3,7 +3,7 @@ use fleetdm_api_client::{
     models::user::{CreateUserRequest, UpdateUserRequest, User},
 };
 use ldap3::{LdapConnAsync, Scope, SearchEntry};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 use std::io::{Error as IoError, ErrorKind};
@@ -15,7 +15,6 @@ struct GroupRoleMapping {
     role: String,
 }
 
-#[derive(Debug, Clone)]
 struct LdapConfig {
     url: String,
     bind_dn: String,
@@ -28,7 +27,6 @@ struct LdapConfig {
     user_email_attribute: String,
 }
 
-#[derive(Debug, Clone)]
 struct SyncConfig {
     fleet_url: String,
     fleet_token: String,
@@ -89,7 +87,10 @@ fn env_flag(name: &str) -> bool {
 }
 
 fn required_env(name: &str) -> Result<String, Box<dyn Error>> {
-    env::var(name).map_err(|_| invalid_input(format!("{name} must be set")))
+    env::var(name)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| invalid_input(format!("{name} must be set and nonempty")))
 }
 
 fn parse_optional_u64_env(name: &str) -> Result<Option<u64>, Box<dyn Error>> {
@@ -244,8 +245,26 @@ fn load_ldap_config() -> Result<LdapConfig, Box<dyn Error>> {
         ));
     }
 
+    let url = required_env("LDAP_URL")?;
+    let parsed = url::Url::parse(&url)?;
+    if parsed.scheme() != "ldaps"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(invalid_input(
+            "LDAP_URL must use ldaps:// without embedded credentials",
+        ));
+    }
+    if user_dn_template
+        .as_ref()
+        .or(user_lookup_filter_template.as_ref())
+        .is_none_or(|t| !t.contains("{username}"))
+    {
+        return Err(invalid_input("LDAP user lookup must contain {username}"));
+    }
     Ok(LdapConfig {
-        url: required_env("LDAP_URL")?,
+        url,
         bind_dn: required_env("LDAP_BIND_DN")?,
         bind_password: required_env("LDAP_BIND_PASSWORD")?,
         group_member_attribute: required_env("LDAP_GROUP_MEMBER_ATTRIBUTE")?,
@@ -255,6 +274,24 @@ fn load_ldap_config() -> Result<LdapConfig, Box<dyn Error>> {
         user_lookup_filter_template,
         user_email_attribute: required_env("LDAP_USER_EMAIL_ATTRIBUTE")?,
     })
+}
+
+fn attribute_values(
+    entries: impl IntoIterator<Item = SearchEntry>,
+    attribute: &str,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut entries = entries.into_iter();
+    let Some(mut entry) = entries.next() else {
+        return Err(invalid_input("LDAP lookup returned no entry"));
+    };
+    if entries.next().is_some() {
+        return Err(invalid_input("LDAP lookup returned multiple entries"));
+    }
+    entry
+        .attrs
+        .remove(attribute)
+        .filter(|values| !values.is_empty() && values.iter().all(|v| !v.trim().is_empty()))
+        .ok_or_else(|| invalid_input(format!("missing or incomplete LDAP {attribute} attribute")))
 }
 
 async fn fetch_group_usernames(
@@ -272,23 +309,17 @@ async fn fetch_group_usernames(
         .await?
         .success()?;
 
-    let Some(entry) = entries.into_iter().next() else {
-        return Ok(Vec::new());
-    };
-
-    let entry = SearchEntry::construct(entry);
-    Ok(entry
-        .attrs
-        .get(member_attribute)
-        .cloned()
-        .unwrap_or_default())
+    attribute_values(
+        entries.into_iter().map(SearchEntry::construct),
+        member_attribute,
+    )
 }
 
 async fn lookup_email_for_username(
     ldap: &mut ldap3::Ldap,
     ldap_config: &LdapConfig,
     username: &str,
-) -> Result<Option<String>, Box<dyn Error>> {
+) -> Result<String, Box<dyn Error>> {
     let (entries, _result) = if let Some(dn_template) = &ldap_config.user_dn_template {
         let user_dn = template_username(dn_template, &escape_ldap_dn_value(username));
         ldap.search(
@@ -324,17 +355,20 @@ async fn lookup_email_for_username(
         .success()?
     };
 
-    let Some(entry) = entries.into_iter().next() else {
-        return Ok(None);
+    let values = attribute_values(
+        entries.into_iter().map(SearchEntry::construct),
+        &ldap_config.user_email_attribute,
+    )?;
+    let [email] = values.as_slice() else {
+        return Err(invalid_input("ambiguous LDAP email address"));
     };
-
-    let entry = SearchEntry::construct(entry);
-    let email = entry
-        .attrs
-        .get(&ldap_config.user_email_attribute)
-        .and_then(|values| values.first())
-        .map(|value| normalize_email(value));
-
+    let email = normalize_email(email);
+    if !email.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+    }) || email.contains(char::is_whitespace)
+    {
+        return Err(invalid_input("invalid LDAP email address"));
+    }
     Ok(email)
 }
 
@@ -343,8 +377,9 @@ async fn desired_users_from_ldap(
     ldap_config: &LdapConfig,
 ) -> Result<HashMap<String, String>, Box<dyn Error>> {
     let mut desired: HashMap<String, String> = HashMap::new();
-    let mut username_to_email_cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut username_to_email_cache: HashMap<String, String> = HashMap::new();
 
+    let mut email_owners = HashMap::new();
     for mapping in &ldap_config.group_role_mappings {
         println!(
             "LDAP group {} => Fleet role {}",
@@ -356,10 +391,6 @@ async fn desired_users_from_ldap(
 
         for raw_username in usernames {
             let username = raw_username.trim().to_string();
-            if username.is_empty() {
-                continue;
-            }
-
             let email = if let Some(cached) = username_to_email_cache.get(&username) {
                 cached.clone()
             } else {
@@ -368,13 +399,13 @@ async fn desired_users_from_ldap(
                 looked_up
             };
 
-            let Some(email) = email else {
-                eprintln!(
-                    "Skipping username '{}' from group '{}': no '{}' attribute found",
-                    username, mapping.group_dn, ldap_config.user_email_attribute
-                );
-                continue;
-            };
+            if let Some(previous) = email_owners.insert(email.clone(), username.clone())
+                && previous != username
+            {
+                return Err(invalid_input(
+                    "multiple LDAP identities share a Fleet email",
+                ));
+            }
 
             let should_replace = desired
                 .get(&email)
@@ -395,12 +426,13 @@ async fn fetch_all_fleet_users(
     per_page: u32,
 ) -> Result<Vec<User>, Box<dyn Error>> {
     let mut users = Vec::new();
-    let mut page = 1u32;
+    let mut page = 0u32;
 
     loop {
         let response = client
             .users()
             .list()
+            .order_key(fleetdm_api_client::models::UserOrderKey::Email)
             .page(page)
             .per_page(per_page)
             .send()
@@ -419,6 +451,48 @@ async fn fetch_all_fleet_users(
     }
 
     Ok(users)
+}
+
+struct SyncPlan {
+    create: Vec<(String, String)>,
+    update: Vec<(u64, String)>,
+    delete: Vec<u64>,
+}
+
+fn plan_changes(
+    users: &[User],
+    mut desired: HashMap<String, String>,
+    cleanup: bool,
+) -> Result<SyncPlan, Box<dyn Error>> {
+    if desired.is_empty() {
+        return Err(invalid_input("refusing to sync an empty LDAP snapshot"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut update = Vec::new();
+    let mut delete = Vec::new();
+    for user in users {
+        let email = normalize_email(user.email());
+        if email.is_empty() || !seen.insert(email.clone()) {
+            return Err(invalid_input("missing or duplicate Fleet user email"));
+        }
+        match desired.remove(&email) {
+            Some(_) if !user.sso_enabled() => {
+                return Err(invalid_input(
+                    "LDAP identity conflicts with a local Fleet account",
+                ));
+            }
+            Some(role) if user.global_role() != Some(role.as_str()) => {
+                update.push((user.id(), role))
+            }
+            None if cleanup && user.sso_enabled() => delete.push(user.id()),
+            _ => {}
+        }
+    }
+    Ok(SyncPlan {
+        create: desired.into_iter().collect(),
+        update,
+        delete,
+    })
 }
 
 async fn run_sync_once(
@@ -443,93 +517,46 @@ async fn run_sync_once(
         desired_roles.len()
     );
 
-    let all_fleet_users = fetch_all_fleet_users(&client, sync_config.fleet_users_per_page).await?;
-    let mut existing_by_email: HashMap<String, (u64, Option<String>, bool)> = HashMap::new();
-
-    for user in &all_fleet_users {
-        existing_by_email.insert(
-            normalize_email(user.email()),
-            (
-                user.id(),
-                user.global_role().map(|role| role.to_string()),
-                user.sso_enabled(),
-            ),
-        );
-    }
-
-    let mut created = 0u32;
-    let mut updated = 0u32;
-
-    for (email, desired_role) in &desired_roles {
-        match existing_by_email.get(email) {
-            Some((user_id, current_role, _sso_enabled)) => {
-                if current_role.as_deref() != Some(desired_role.as_str()) {
-                    client
-                        .users()
-                        .update(
-                            *user_id,
-                            UpdateUserRequest {
-                                name: None,
-                                email: None,
-                                enabled: None,
-                                global_role: Some(desired_role.clone()),
-                                teams: None,
-                            },
-                        )
-                        .await?;
-
-                    println!("Updated {} => role {}", email, desired_role);
-                    updated += 1;
-                }
-            }
-            None => {
-                client
-                    .users()
-                    .create(CreateUserRequest {
-                        name: display_name_from_email(email),
-                        email: email.clone(),
-                        password: None,
-                        global_role: Some(desired_role.clone()),
-                        sso_enabled: Some(true),
-                        api_only: Some(false),
-                        teams: None,
-                    })
-                    .await?;
-
-                println!("Created SSO user {} => role {}", email, desired_role);
-                created += 1;
-            }
-        }
-    }
-
-    let mut deleted = 0u32;
-    if sync_config.cleanup_unmapped_sso {
-        let desired_emails: HashSet<String> = desired_roles.keys().cloned().collect();
-        let mut users_to_delete = Vec::new();
-
-        for user in &all_fleet_users {
-            let email = normalize_email(user.email());
-            if user.sso_enabled() && !desired_emails.contains(&email) {
-                users_to_delete.push((user.id(), email));
-            }
-        }
-
-        for (user_id, email) in users_to_delete {
-            client.users().delete(user_id).await?;
-            println!("Deleted unmanaged SSO user {}", email);
-            deleted += 1;
-        }
-    } else {
-        println!("Cleanup disabled (set LDAP_SYNC_CLEANUP_SSO=true to enable).");
-    }
-
     ldap.unbind().await?;
-
+    let users = fetch_all_fleet_users(&client, sync_config.fleet_users_per_page).await?;
+    let plan = plan_changes(&users, desired_roles, sync_config.cleanup_unmapped_sso)?;
+    let counts = (plan.create.len(), plan.update.len(), plan.delete.len());
+    for (email, role) in plan.create {
+        client
+            .users()
+            .create(CreateUserRequest {
+                name: display_name_from_email(&email),
+                email,
+                password: None,
+                global_role: Some(role),
+                sso_enabled: Some(true),
+                api_only: Some(false),
+                teams: None,
+            })
+            .await?;
+    }
+    for (id, role) in plan.update {
+        client
+            .users()
+            .update(
+                id,
+                UpdateUserRequest {
+                    name: None,
+                    email: None,
+                    enabled: None,
+                    global_role: Some(role),
+                    teams: None,
+                },
+            )
+            .await?;
+    }
+    for id in plan.delete {
+        client.users().delete(id).await?;
+    }
     println!(
-        "\nSync complete: created {}, updated {}, deleted {}.",
-        created, updated, deleted
+        "Sync complete. Created {}, updated {}, deleted {}.",
+        counts.0, counts.1, counts.2
     );
-
     Ok(())
 }
 
@@ -554,6 +581,73 @@ async fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path, query_param},
+    };
+
+    fn user(id: u64, sso: bool) -> serde_json::Value {
+        json!({"id":id,"name":"Fixture","email":format!("user{id}@example.test"),"sso_enabled":sso,
+            "global_role":"observer","force_password_reset":false,"gravatar_url":"",
+            "created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"})
+    }
+
+    #[test]
+    fn incomplete_and_ambiguous_lookups_fail() {
+        let entry = || SearchEntry {
+            dn: String::new(),
+            attrs: HashMap::new(),
+            bin_attrs: HashMap::new(),
+        };
+        assert!(attribute_values([], "member").is_err());
+        assert!(attribute_values([entry()], "member").is_err());
+        assert!(attribute_values([entry(), entry()], "mail").is_err());
+        assert!(attribute_values([entry()], "mail").is_err());
+    }
+
+    #[test]
+    fn protect_local_users_and_reject_empty_snapshots() {
+        let local: User = serde_json::from_value(user(1, false)).unwrap();
+        let users = [local];
+        let desired = HashMap::from([("user1@example.test".into(), "admin".into())]);
+        assert!(plan_changes(&users, desired, true).is_err());
+        assert!(plan_changes(&users, HashMap::new(), true).is_err());
+    }
+
+    #[tokio::test]
+    async fn reconcile_from_page_zero_and_delete_only_unmapped_sso_users() {
+        let server = MockServer::start().await;
+        for (page, users) in [
+            ("0", vec![user(1, true), user(2, false)]),
+            ("1", vec![user(3, true)]),
+        ] {
+            Mock::given(method("GET"))
+                .and(path("/api/v1/fleet/users"))
+                .and(query_param("page", page))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"users":users})))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let client = FleetClient::builder(server.uri())
+            .unwrap()
+            .with_token("test")
+            .unwrap()
+            .build();
+        let users = fetch_all_fleet_users(&client, 2).await.unwrap();
+        for cleanup in [true, false] {
+            let plan = plan_changes(
+                &users,
+                HashMap::from([("user1@example.test".into(), "admin".into())]),
+                cleanup,
+            )
+            .unwrap();
+            assert!(plan.create.is_empty());
+            assert_eq!(plan.update, [(1, "admin".into())]);
+            assert_eq!(plan.delete, if cleanup { vec![3] } else { vec![] });
+        }
+    }
 
     #[test]
     fn escapes_usernames_inserted_into_ldap_filters() {

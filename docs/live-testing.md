@@ -6,8 +6,7 @@ require additional care.
 
 ## Coverage
 
-The complete suite currently contains 116 asynchronous tests across 27 endpoint
-modules. The strongest areas are authentication, hosts, certificates, setup
+The suite covers 27 endpoint modules. The strongest areas are authentication, hosts, certificates, setup
 experience, software, and users.
 
 The suite exercises:
@@ -39,7 +38,9 @@ calling every documented route live.
 
 ## Disposable preview
 
-Run the full suite:
+Preview requires `http://localhost:1337`. An inherited `FLEET_URL` or
+`--fleet-url` pointing elsewhere stops the run before startup. Unset external
+credentials before running the full preview suite.
 
 ```bash
 scripts/live-test.sh
@@ -103,8 +104,9 @@ FLEET_PASSWORD="secret" \
   scripts/live-test.sh --external --smoke
 ```
 
-The script rejects non-loopback HTTP URLs. It also refuses the mutating external
-suite unless `--allow-destructive` is explicit:
+Supply explicit credentials and an HTTPS origin, or a loopback HTTP origin.
+Choose exactly one of `--smoke` and `--allow-destructive`. The latter enables
+fixture creation and mutating tests.
 
 ```bash
 FLEET_URL="https://fleet.example.com" \
@@ -113,8 +115,10 @@ FLEET_PASSWORD="secret" \
   scripts/live-test.sh --external --allow-destructive
 ```
 
-That command can create, update, move, and delete Fleet resources. Use only a
-dedicated test instance after reviewing the selected tests.
+That command can create, update and delete Fleet resources. Use only a
+dedicated test instance. External fixture setup leaves existing hosts in place.
+The session deletion test uses a newly authenticated fixture user and checks
+the session IDs before deleting one.
 
 ## Compatibility matrix
 
@@ -135,6 +139,7 @@ arguments. Temporary token and fixture manifests are deleted during cleanup.
 Never commit preview logs, manifests, API tokens, Fleet license keys, or external
 server credentials.
 
-On failure, the script prints recent preview logs and still attempts fixture and
-preview cleanup. A failure before tests begin is usually distinguishable from a
-client failure by the phase marker in the output.
+The script keeps temporary files private and omits preview logs from failure
+output. If restoring a host fails, cleanup retains the fixture fleet, attempts
+independent deletions and reports failure. Check Fleet for remaining fixtures
+before repeating a failed run.

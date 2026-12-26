@@ -80,8 +80,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`FleetClient::build()` exists only for an authenticated builder. This does not
-compile:
+Only `FleetClientBuilder<Authenticated>` exposes `build()`. The compiler rejects
+an attempt to skip authentication.
 
 ```compile_fail
 use fleetdm_api_client::FleetClient;
@@ -171,6 +171,10 @@ Generated wrappers:
   bytes;
 - use generated method names derived from HTTP method and route.
 
+All wrappers require an authenticated client, including wrappers for login
+routes. Use the unauthenticated builder for pre-login operations. Empty
+segments and the path components `.` and `..` are rejected before dispatch.
+
 Route coverage is syntactic. A generated wrapper does not imply a stable typed
 payload contract or a dedicated live compatibility test. See
 [API coverage](docs/missing_endpoints.md).
@@ -222,16 +226,56 @@ Upload filenames must be safe basenames and upload payloads must be non-empty.
 Endpoint-specific size, extension, and mutually exclusive targeting rules are
 validated before sending.
 
+### Queued work
+
+A successful submission confirms that Fleet accepted work. Poll the receipt
+to find out what the host did.
+
+```rust
+use fleetdm_api_client::models::script::RunScriptRequest;
+
+let receipt = client.scripts().submit(RunScriptRequest {
+    host_id: 7,
+    script_id: 42,
+}).await?;
+let result = client.scripts().get_result(receipt.execution_id()).await?;
+if let Some(code) = result.exit_code() {
+    println!("exit code {code}");
+}
+```
+
+- An absent exit code can mean the script is pending. Check `host_timeout()`
+  and `message()`. Use `script_id_opt()` and `created_at_opt()` for partial results.
+- For a PIN-free unlock use `client.hosts().request_unlock(host_id)`. Inspect
+  `pending_action()` and `device_status()`. Keep any returned PIN private.
+- Pass raw platform bytes and host UUIDs to `client.commands().enqueue()`.
+  Check `failed_uuids()` and use the returned command UUID with
+  `command_results()`. Use `list().send_detailed()` for command history.
+
+### Identifiers and enrollment
+
+Use `client.translator().resolve(&[Translation::new(kind, identifier)])`
+to look up Fleet IDs. Check each entry in `list()` for a matching `id()`.
+
+`client.config().modify_enroll_secrets()` replaces **all** global enrollment
+secrets. Read the resulting list with `get_enroll_secrets()` because the
+acknowledgement may omit it. Only `clear_enroll_secrets()` sends an empty list.
+
 ### Streaming software packages
 
-Fleet permits multi-gigabyte installers, so package downloads are not buffered
-into a single allocation:
+Use `client.software().upload_package_file(path, &options)` to stream a local
+package. Set the builder's `timeout()` to cover the full transfer. The built-in
+default is 30 seconds. Keep the file unchanged until the call completes because
+a rate-limit retry reopens it and checks its size and modification time.
+
+For downloads, `next_bytes()` returns shared bytes without a second copy.
+`next_chunk()` remains available for callers that need a `Vec<u8>`.
 
 ```rust
 let mut package = client.software().download_package(42, 7).await?;
 let mut downloaded = 0_u64;
 
-while let Some(chunk) = package.next_chunk().await? {
+while let Some(chunk) = package.next_bytes().await? {
     downloaded += chunk.len() as u64;
     // Persist or process `chunk` before requesting the next one.
 }
@@ -269,21 +313,23 @@ use fleetdm_api_client::FleetError;
 
 match client.hosts().get(999).await {
     Ok(host) => println!("found {}", host.host().hostname()),
-    Err(FleetError::NotFound(message)) => eprintln!("not found: {message}"),
-    Err(FleetError::Authentication(message)) => eprintln!("auth: {message}"),
+    Err(FleetError::NotFound(_)) => eprintln!("host not found"),
+    Err(FleetError::Authentication(_)) => eprintln!("authentication failed"),
     Err(FleetError::RateLimit { retry_after, .. }) => {
         eprintln!("rate limited; Retry-After={retry_after:?}");
     }
     Err(FleetError::ResponseTooLarge { limit }) => {
         eprintln!("response exceeded {limit} bytes");
     }
-    Err(error) => eprintln!("Fleet request failed: {error}"),
+    Err(_) => eprintln!("Fleet request failed"),
 }
 ```
 
-Structured Fleet API errors retain server messages, field errors, UUIDs, and
-status where available. See [security](SECURITY.md) before logging arbitrary
-server error content in a sensitive environment.
+`FleetError::Api` retains structured Fleet details and `RateLimit` can include
+them. Bad requests, authentication errors, validation errors and missing
+resources carry messages. Treat server content as sensitive. If a mutation
+times out or the response fails to decode, check Fleet state before repeating
+it. See the [security guidance](SECURITY.md).
 
 ## Documentation
 

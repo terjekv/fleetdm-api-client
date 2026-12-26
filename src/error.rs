@@ -80,6 +80,7 @@ pub enum FleetError {
 // Manual From implementations since we removed the #[from] attributes
 impl From<reqwest::Error> for FleetError {
     fn from(err: reqwest::Error) -> Self {
+        let err = err.without_url();
         let message = err.to_string();
         if err.is_timeout() {
             FleetError::Timeout(message)

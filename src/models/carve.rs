@@ -83,10 +83,19 @@ impl GetCarveResponse {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct GetCarveBlockResponse {
-    block_id: u64,
+    #[serde(default)]
+    pub(crate) block_id: u64,
     data: String,
+}
+
+impl std::fmt::Debug for GetCarveBlockResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GetCarveBlockResponse")
+            .field("block_id", &self.block_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl GetCarveBlockResponse {

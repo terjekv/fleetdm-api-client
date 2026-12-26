@@ -44,6 +44,10 @@ impl QueriesEndpoint {
     }
 
     /// Delete a query by ID
+    ///
+    /// # Errors
+    /// Fleet may report a missing querie or deny access. Verify the querie state
+    /// after a timeout before repeating the deletion.
     pub async fn delete(&self, query_id: u64) -> Result<DeleteQueryResponse> {
         let path = crate::paths::query_delete(query_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
@@ -51,6 +55,9 @@ impl QueriesEndpoint {
     }
 
     /// Run a live query by saved query ID
+    ///
+    /// # Errors
+    /// Check for an existing campaign before repeating a request that timed out.
     pub async fn run_live(
         &self,
         query_id: u64,
@@ -69,6 +76,10 @@ impl QueriesEndpoint {
     }
 
     /// Batch delete queries by IDs
+    ///
+    /// # Errors
+    /// Rejects an empty ID list. After an ambiguous error, check which queries
+    /// remain.
     pub async fn batch_delete(&self, ids: Vec<u64>) -> Result<()> {
         if ids.is_empty() {
             return Err(crate::FleetError::Validation(
@@ -92,6 +103,7 @@ impl QueriesEndpoint {
 }
 
 /// Builder for constructing list queries queries
+#[must_use]
 pub struct ListQueriesBuilder<'a> {
     client: &'a FleetClient,
     query: ListQueriesQuery,

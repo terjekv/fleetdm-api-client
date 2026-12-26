@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added script submission receipts, PIN-free host unlock, UUID-based MDM
+  commands and typed Fleet identifier lookups. Existing call sites can migrate
+  from `commands().run()` and `translator().translate()`.
+- Added streamed package uploads from disk and `next_bytes()` for downloads.
+- Added explicit `clear_enroll_secrets()` for removing all global secrets.
+
+### Fixed
+
+- Handle pending device actions, partial script results, nested enrollment
+  secrets, scoped profiles and current certificate, carve, software, VPP,
+  report and user responses. Preserve legacy response formats.
+- Honor per-request retry overrides, fall back to backoff for expired retry
+  dates and preserve custom HTTP clients when overriding the timeout.
+- Reject invalid path segments before sending. Mark credentials sensitive and
+  omit request URLs and response bodies from client tracing.
+- Restrict managed preview tests to the disposable server. Isolate session
+  deletion and propagate fixture cleanup failures. Require LDAPS and a
+  complete reconciliation plan before the LDAP example changes Fleet users.
+
+### Changed
+
+- Share client state and upload buffers across clones and retries, encode
+  queries in one pass and serialize profile batches directly.
+- Updated the Rust dependency lockfile, including Tokio 1.55.0 and Rustls
+  0.23.49. The minimum supported Rust version remains 1.88.
+- Removed the direct `tokio-test` and `once_cell` development dependencies and
+  limited Tokio's development features to the ones used by the examples and tests.
+- Updated CodeQL to v4.39.7 and cargo-semver-checks-action to v2.10.
+- Kept public `chrono::DateTime` types for compatibility and disabled chrono's
+  default features in library builds. See the [maintenance advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html).
+
 ## [0.0.3] - 2026-11-29
 
 ### Changed

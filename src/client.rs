@@ -11,6 +11,7 @@ use crate::models::auth::{LoginRequest, LoginResponse};
 use crate::retry::RetryPolicy;
 use reqwest::{Client as HttpClient, header};
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
 
@@ -25,21 +26,38 @@ pub struct Unauthenticated;
 /// Marker type for authenticated state
 pub struct Authenticated {
     token: String,
+    authorization: header::HeaderValue,
 }
 
 /// Builder for creating a FleetDM client with typestate pattern
 ///
 /// The builder enforces authentication at compile-time. You must call
 /// either `login()` or `with_token()` before you can build the client.
+#[must_use]
 pub struct FleetClientBuilder<State> {
+    timeout_override: Option<Duration>,
     base_url: Url,
     http_client: HttpClient,
     retry_policy: Option<RetryPolicy>,
     state: State,
 }
 
+impl<State> FleetClientBuilder<State> {
+    fn request(&self, method: reqwest::Method, path: &str) -> Result<reqwest::RequestBuilder> {
+        let request = self.http_client.request(method, self.base_url.join(path)?);
+        Ok(match self.timeout_override {
+            Some(limit) => request.timeout(limit),
+            None => request,
+        })
+    }
+}
+
 impl FleetClientBuilder<Unauthenticated> {
     /// Create a new builder with the FleetDM instance URL
+    ///
+    /// # Errors
+    /// Rejects an invalid base URL, credentials or non-loopback HTTP. TLS or HTTP
+    /// client initialization can also fail.
     pub fn new(base_url: impl AsRef<str>) -> Result<Self> {
         let base_url = Url::parse(base_url.as_ref())?;
         validate_base_url(&base_url)?;
@@ -53,22 +71,21 @@ impl FleetClientBuilder<Unauthenticated> {
             base_url,
             http_client,
             retry_policy: None,
+            timeout_override: None,
             state: Unauthenticated,
         })
     }
 
-    /// Set a custom timeout for HTTP requests
-    pub fn timeout(self, timeout: Duration) -> Result<Self> {
-        let http_client = HttpClient::builder()
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self {
-            base_url: self.base_url,
-            http_client,
-            retry_policy: self.retry_policy,
-            state: self.state,
-        })
+    /// Set a total request deadline, including the response body.
+    ///
+    /// Overrides the custom HTTP client's timeout in either builder order.
+    /// The default client uses 30 seconds. Allow more for large transfers.
+    ///
+    /// # Errors
+    /// Currently infallible. The result type is retained for compatibility.
+    pub fn timeout(mut self, timeout: Duration) -> Result<Self> {
+        self.timeout_override = Some(timeout);
+        Ok(self)
     }
 
     /// Set additional HTTP client configuration.
@@ -91,7 +108,7 @@ impl FleetClientBuilder<Unauthenticated> {
         method: reqwest::Method,
         path: &str,
     ) -> Result<reqwest::RequestBuilder> {
-        Ok(self.http_client.request(method, self.base_url.join(path)?))
+        self.request(method, path)
     }
 
     pub(crate) fn retry_policy(&self) -> Option<&RetryPolicy> {
@@ -144,6 +161,10 @@ impl FleetClientBuilder<Unauthenticated> {
     }
 
     /// Authenticate with email and password, returning an authenticated builder
+    ///
+    /// # Errors
+    /// Rejects empty credentials. A 202 response returns [`FleetError::MfaRequired`].
+    /// Invalid tokens from Fleet return [`FleetError::Authentication`].
     pub async fn login(
         self,
         email: impl Into<String>,
@@ -167,17 +188,8 @@ impl FleetClientBuilder<Unauthenticated> {
             return Err(FleetError::MfaRequired(response.message));
         }
         let login_response: LoginResponse = crate::http::handle_response(response).await?;
-        validate_token(&login_response.token).map_err(|_| {
+        self.with_token(login_response.token).map_err(|_| {
             FleetError::Authentication("Fleet returned an invalid authentication token".into())
-        })?;
-
-        Ok(FleetClientBuilder {
-            base_url: self.base_url,
-            http_client: self.http_client,
-            retry_policy: self.retry_policy,
-            state: Authenticated {
-                token: login_response.token,
-            },
         })
     }
 
@@ -185,14 +197,22 @@ impl FleetClientBuilder<Unauthenticated> {
     ///
     /// Empty tokens, surrounding whitespace, and values that cannot safely be
     /// represented in an HTTP header are rejected before a client is constructed.
+    ///
+    /// # Errors
+    /// Invalid credentials return [`FleetError::Validation`] without contacting
+    /// Fleet.
     pub fn with_token(self, token: impl Into<String>) -> Result<FleetClientBuilder<Authenticated>> {
         let token = token.into();
-        validate_token(&token)?;
+        let authorization = authorization_header(&token)?;
         Ok(FleetClientBuilder {
             base_url: self.base_url,
             http_client: self.http_client,
             retry_policy: self.retry_policy,
-            state: Authenticated { token },
+            timeout_override: self.timeout_override,
+            state: Authenticated {
+                token,
+                authorization,
+            },
         })
     }
 }
@@ -230,7 +250,7 @@ fn validate_base_url(base_url: &Url) -> Result<()> {
     Ok(())
 }
 
-fn validate_token(token: &str) -> Result<()> {
+fn authorization_header(token: &str) -> Result<header::HeaderValue> {
     if token.trim().is_empty() {
         return Err(FleetError::Validation(
             "authentication token must not be empty".into(),
@@ -241,21 +261,18 @@ fn validate_token(token: &str) -> Result<()> {
             "authentication token must not have leading or trailing whitespace".into(),
         ));
     }
-    header::HeaderValue::from_str(&format!("Bearer {token}")).map_err(|error| {
-        FleetError::Validation(format!("invalid authentication token: {error}"))
-    })?;
-    Ok(())
+    let mut header =
+        header::HeaderValue::from_str(&format!("Bearer {token}")).map_err(|error| {
+            FleetError::Validation(format!("invalid authentication token: {error}"))
+        })?;
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 impl FleetClientBuilder<Authenticated> {
     /// Build the FleetClient (only available after authentication)
     pub fn build(self) -> FleetClient {
-        FleetClient {
-            base_url: self.base_url,
-            http_client: self.http_client,
-            token: self.state.token,
-            retry_policy: self.retry_policy,
-        }
+        FleetClient(Arc::new(self))
     }
 }
 
@@ -264,15 +281,13 @@ impl FleetClientBuilder<Authenticated> {
 /// This client can only be created through the typestate builder pattern,
 /// ensuring authentication happens before any API calls.
 #[derive(Clone)]
-pub struct FleetClient {
-    pub(crate) base_url: Url,
-    pub(crate) http_client: HttpClient,
-    pub(crate) token: String,
-    pub(crate) retry_policy: Option<RetryPolicy>,
-}
+pub struct FleetClient(Arc<FleetClientBuilder<Authenticated>>);
 
 impl FleetClient {
     /// Create a new builder for constructing a FleetClient
+    ///
+    /// # Errors
+    /// See [`FleetClientBuilder::new`] for URL and transport requirements.
     pub fn builder(base_url: impl AsRef<str>) -> Result<FleetClientBuilder<Unauthenticated>> {
         FleetClientBuilder::new(base_url)
     }
@@ -426,25 +441,20 @@ impl FleetClient {
         method: reqwest::Method,
         path: &str,
     ) -> Result<reqwest::RequestBuilder> {
-        let url = self.base_url.join(path)?;
-        let mut headers = header::HeaderMap::new();
-        headers.insert(
-            header::AUTHORIZATION,
-            header::HeaderValue::from_str(&format!("Bearer {}", self.token))
-                .map_err(|e| FleetError::Config(format!("Invalid token: {}", e)))?,
-        );
-
-        Ok(self.http_client.request(method, url).headers(headers))
+        Ok(self
+            .0
+            .request(method, path)?
+            .header(header::AUTHORIZATION, self.0.state.authorization.clone()))
     }
 
     /// Get the configured retry policy, if any
     pub(crate) fn retry_policy(&self) -> Option<&RetryPolicy> {
-        self.retry_policy.as_ref()
+        self.0.retry_policy.as_ref()
     }
 
     /// Get the authentication token used by this client
     pub fn token(&self) -> &str {
-        &self.token
+        &self.0.state.token
     }
 }
 
@@ -482,8 +492,8 @@ mod tests {
             FleetClient::builder("https://fleet.example.com?token=secret"),
             Err(FleetError::Config(_))
         ));
-        FleetClient::builder("http://127.0.0.1:8080").unwrap();
-        FleetClient::builder("http://[::1]:8080").unwrap();
+        assert!(FleetClient::builder("http://127.0.0.1:8080").is_ok());
+        assert!(FleetClient::builder("http://[::1]:8080").is_ok());
     }
 
     #[test]
@@ -500,5 +510,22 @@ mod tests {
                 .with_token("token\nforged-header"),
             Err(FleetError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn authorization_stays_sensitive_on_cloned_clients() {
+        let client = FleetClient::builder("https://fleet.example.test")
+            .unwrap()
+            .with_token("token-marker")
+            .unwrap()
+            .build();
+        let request = client
+            .clone()
+            .request(reqwest::Method::GET, "/")
+            .unwrap()
+            .build()
+            .unwrap();
+        assert!(request.headers()[header::AUTHORIZATION].is_sensitive());
+        assert!(!format!("{request:?}").contains("token-marker"));
     }
 }

@@ -35,11 +35,34 @@ impl ApnsInfo {
 
 /// Team assignment for ABM and VPP tokens
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(try_from = "AssignmentWire")]
 pub struct TeamAssignment {
     /// Team name
     pub name: String,
     /// Team ID
     pub id: u64,
+}
+
+#[derive(Deserialize)]
+struct AssignmentWire {
+    name: String,
+    id: Option<u64>,
+    team_id: Option<u64>,
+    fleet_id: Option<u64>,
+}
+
+impl TryFrom<AssignmentWire> for TeamAssignment {
+    type Error = &'static str;
+    fn try_from(wire: AssignmentWire) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            id: wire
+                .fleet_id
+                .or(wire.team_id)
+                .or(wire.id)
+                .ok_or("missing assignment ID")?,
+            name: wire.name,
+        })
+    }
 }
 
 impl TeamAssignment {
@@ -130,6 +153,7 @@ impl AbmTokenListResponse {
 
 /// Volume Purchasing Program (VPP) token information
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(from = "VppWire")]
 pub struct VppToken {
     /// Token ID
     pub id: u64,
@@ -142,6 +166,32 @@ pub struct VppToken {
     /// Team assignments
     #[serde(default)]
     pub teams: Vec<TeamAssignment>,
+}
+
+#[derive(Deserialize)]
+struct VppWire {
+    id: u64,
+    org_name: String,
+    location: String,
+    renew_date: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::models::common::deserialize_null_default"
+    )]
+    teams: Vec<TeamAssignment>,
+    fleets: Option<Vec<TeamAssignment>>,
+}
+
+impl From<VppWire> for VppToken {
+    fn from(wire: VppWire) -> Self {
+        Self {
+            id: wire.id,
+            org_name: wire.org_name,
+            location: wire.location,
+            renew_date: wire.renew_date,
+            teams: wire.fleets.unwrap_or(wire.teams),
+        }
+    }
 }
 
 impl VppToken {

@@ -1,6 +1,6 @@
 use crate::client::FleetClient;
 use crate::error::Result;
-use crate::http::{handle_response, send_with_retry};
+use crate::http::handle_response;
 use crate::models::script::*;
 
 const MAX_SCRIPT_SIZE: usize = 1536 * 1024;
@@ -45,28 +45,29 @@ impl ScriptsEndpoint {
         }
         let path = crate::paths::SCRIPTS;
 
-        let send_once = || async {
-            let mut form = reqwest::multipart::Form::new();
-            let part = reqwest::multipart::Part::text(req.script_contents.clone())
+        let contents = bytes::Bytes::from(req.script_contents);
+        let response = crate::http::send_rebuildable_request(
+            || {
+                let mut form = reqwest::multipart::Form::new();
+                let part = reqwest::multipart::Part::stream_with_length(
+                    contents.clone(),
+                    contents.len() as u64,
+                )
                 .file_name(req.name.clone());
-            form = form.part("script", part);
+                form = form.part("script", part);
 
-            if let Some(fleet_id) = req.team_id {
-                form = form.text("fleet_id", fleet_id.to_string());
-            }
+                if let Some(fleet_id) = req.team_id {
+                    form = form.text("fleet_id", fleet_id.to_string());
+                }
 
-            let request = self
-                .client
-                .request(reqwest::Method::POST, path)?
-                .multipart(form);
-            request.send().await.map_err(Into::into)
-        };
-
-        let response = if let Some(policy) = self.client.retry_policy() {
-            send_with_retry(policy, send_once).await?
-        } else {
-            send_once().await?
-        };
+                Ok(self
+                    .client
+                    .request(reqwest::Method::POST, path)?
+                    .multipart(form))
+            },
+            self.client.retry_policy(),
+        )
+        .await?;
         handle_response(response).await
     }
 
@@ -102,14 +103,40 @@ impl ScriptsEndpoint {
     }
 
     /// Delete a script by ID
+    ///
+    /// # Errors
+    /// Fleet may report a missing script or deny access. Verify the script state
+    /// after a timeout before repeating the deletion.
     pub async fn delete(&self, script_id: u64) -> Result<()> {
         let path = crate::paths::script(script_id);
         let request = self.client.request(reqwest::Method::DELETE, &path)?;
         crate::http::send_empty_request(request, self.client.retry_policy()).await
     }
 
-    /// Run a script on a host
+    /// Submit a script and return only the 202 receipt. Poll with [Self::get_result].
+    ///
+    /// # Errors
+    /// Rejects zero IDs. A timeout may follow acceptance, so verify the execution
+    /// before repeating a failed submission.
+    pub async fn submit(&self, req: RunScriptRequest) -> Result<ScriptReceipt> {
+        self.run_request(&req).await
+    }
+
+    /// Submit a script, preserving additional fields from older servers.
+    /// Prefer [Self::submit] for an acknowledgement. Check optional fields on receipts.
+    ///
+    /// # Errors
+    /// As for [Self::submit]. No polling or resubmission on a decoding error.
     pub async fn run(&self, req: RunScriptRequest) -> Result<ScriptExecutionResult> {
+        let mut result: ScriptExecutionResult = self.run_request(&req).await?;
+        result.script_id.get_or_insert(req.script_id);
+        Ok(result)
+    }
+
+    async fn run_request<T: serde::de::DeserializeOwned>(
+        &self,
+        req: &RunScriptRequest,
+    ) -> Result<T> {
         if req.host_id == 0 || req.script_id == 0 {
             return Err(crate::FleetError::Validation(
                 "host_id and script_id must be greater than zero".into(),
@@ -117,23 +144,28 @@ impl ScriptsEndpoint {
         }
         let path = crate::paths::SCRIPTS_RUN;
         let request = self.client.request(reqwest::Method::POST, path)?;
-        crate::http::send_request(request.json(&req), self.client.retry_policy()).await
+        crate::http::send_request(request.json(req), self.client.retry_policy()).await
     }
 
-    /// Get the result of a script execution
+    /// Poll an execution. The exit code can be absent while the host is offline.
+    ///
+    /// # Errors
+    /// Rejects invalid execution IDs locally. A missing result can return a
+    /// not-found error. Poll again without resubmitting the script.
     pub async fn get_result(&self, execution_id: &str) -> Result<ScriptExecutionResult> {
         if execution_id.trim().is_empty() {
             return Err(crate::FleetError::Validation(
                 "execution_id must not be empty".into(),
             ));
         }
-        let path = crate::paths::script_results(execution_id);
+        let path = crate::paths::script_results(execution_id)?;
         let request = self.client.request(reqwest::Method::GET, &path)?;
         crate::http::send_request(request, self.client.retry_policy()).await
     }
 }
 
 /// Builder for constructing list scripts queries
+#[must_use]
 pub struct ListScriptsBuilder<'a> {
     client: &'a FleetClient,
     query: ListScriptsQuery,

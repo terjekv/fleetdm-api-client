@@ -30,8 +30,8 @@ pub struct User {
     name: String,
     email: String,
 
-    #[serde(default)]
-    enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enabled: Option<bool>,
 
     force_password_reset: bool,
     gravatar_url: String,
@@ -68,7 +68,13 @@ impl User {
     pub fn email(&self) -> &str {
         &self.email
     }
+    /// Fleet lists enabled users and newer responses omit this field.
+    /// Use enabled_flag to distinguish an omitted field from explicit true.
     pub fn enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+    /// Account flag supplied by Fleet, independent of recent user activity.
+    pub fn enabled_flag(&self) -> Option<bool> {
         self.enabled
     }
     pub fn force_password_reset(&self) -> bool {
@@ -110,7 +116,8 @@ impl User {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserTeam {
     id: u64,
-    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     role: String,
 }
 
@@ -118,8 +125,13 @@ impl UserTeam {
     pub fn id(&self) -> u64 {
         self.id
     }
+    /// Fleet name, or the empty string on compact role assignments.
     pub fn name(&self) -> &str {
-        &self.name
+        self.name.as_deref().unwrap_or_default()
+    }
+    /// The name when this assignment includes the full fleet.
+    pub fn fleet_name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
     pub fn role(&self) -> &str {
         &self.role
@@ -304,6 +316,7 @@ impl DeleteUserResponse {
 
 /// Query parameters for listing users
 #[derive(Debug, Default, Clone)]
+#[must_use]
 pub struct ListUsersQuery {
     pub page: Option<u32>,
     pub per_page: Option<u32>,
@@ -369,11 +382,7 @@ impl ListUsersQuery {
             params.push(("order_key".to_string(), order_key.as_str().to_string()));
         }
         if let Some(order_direction) = self.order_direction {
-            let direction = match order_direction {
-                OrderDirection::Asc => "asc",
-                OrderDirection::Desc => "desc",
-            };
-            params.push(("order_direction".to_string(), direction.to_string()));
+            params.push(("order_direction".into(), order_direction.to_string()));
         }
         if let Some(ref query) = self.query {
             params.push(("query".to_string(), query.clone()));
