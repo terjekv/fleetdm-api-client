@@ -10,6 +10,9 @@ fail() { echo "error: $*" >&2; exit 1; }
 mkdir -p "$test_root/bin" "$test_root/archive"
 cat >"$test_root/archive/fleetctl" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$2" == --preview-config ]]; then
+  [[ $(umask) == 0022 ]] || exit 1
+fi
 printf '%s\n' "$*" >>"$LIVE_TEST_ROOT/fleetctl-calls"
 EOF
 chmod +x "$test_root/archive/fleetctl"
@@ -55,6 +58,7 @@ esac
 EOF
 cat >"$test_root/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
+[[ $(umask) == 0077 ]] || exit 1
 if [[ "$1" == test ]]; then
   [[ -n "${FLEET_FIXTURE_FILE:-}" || -z "${FLEET_FIXTURE_FILE+x}" ]] || exit 2
   printf '%s %s %s\n' "$6" "${!#}" "${FLEET_TOKEN_FILE:+token}" >>"$LIVE_TEST_ROOT/cargo-calls"

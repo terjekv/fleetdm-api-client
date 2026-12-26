@@ -33,14 +33,14 @@ async fn create_policy() -> Result<()> {
     let client: FleetClient = live_client!();
 
     let create_req = CreatePolicyRequest {
-        name: format!("Test Policy {}", chrono::Utc::now().timestamp()),
+        name: format!("Test Policy {}", crate::live::common::fixture_suffix()),
         query: "SELECT 1 FROM osquery_info WHERE version != ''".to_string(),
         description: "Test policy for integration testing".to_string(),
         resolution: Some("This is a test policy".to_string()),
         team_id: None,
         platform: Some("darwin,linux,windows".to_string()),
         critical: Some(false),
-        conditional_access_enabled: Some(false),
+        conditional_access_enabled: None,
     };
 
     let created = client.policies().create(create_req.clone()).await?;
@@ -69,14 +69,14 @@ async fn read_policy() -> Result<()> {
     let client: FleetClient = live_client!();
 
     let create_req = CreatePolicyRequest {
-        name: format!("Read Policy {}", chrono::Utc::now().timestamp()),
+        name: format!("Read Policy {}", crate::live::common::fixture_suffix()),
         query: "SELECT 1 FROM osquery_info WHERE version != ''".to_string(),
         description: "Read policy for integration testing".to_string(),
         resolution: Some("Read policy".to_string()),
         team_id: None,
         platform: Some("darwin,linux,windows".to_string()),
         critical: Some(false),
-        conditional_access_enabled: Some(false),
+        conditional_access_enabled: None,
     };
 
     let created = client.policies().create(create_req.clone()).await?;
@@ -104,14 +104,14 @@ async fn delete_policy() -> Result<()> {
     let client: FleetClient = live_client!();
 
     let create_req = CreatePolicyRequest {
-        name: format!("Delete Policy {}", chrono::Utc::now().timestamp()),
+        name: format!("Delete Policy {}", crate::live::common::fixture_suffix()),
         query: "SELECT 1 FROM osquery_info WHERE version != ''".to_string(),
         description: "Delete policy for integration testing".to_string(),
         resolution: Some("Delete policy".to_string()),
         team_id: None,
         platform: Some("darwin,linux,windows".to_string()),
         critical: Some(false),
-        conditional_access_enabled: Some(false),
+        conditional_access_enabled: None,
     };
 
     let created = client.policies().create(create_req.clone()).await?;
@@ -133,14 +133,14 @@ async fn update_policy() -> Result<()> {
 
     // Create an initial policy
     let create_req = CreatePolicyRequest {
-        name: format!("Update Policy {}", chrono::Utc::now().timestamp()),
+        name: format!("Update Policy {}", crate::live::common::fixture_suffix()),
         query: "SELECT 1 FROM osquery_info WHERE version != ''".to_string(),
         description: "Original description".to_string(),
         resolution: Some("Original resolution".to_string()),
         team_id: None,
         platform: Some("darwin,linux,windows".to_string()),
         critical: Some(false),
-        conditional_access_enabled: Some(false),
+        conditional_access_enabled: None,
     };
 
     let created = client.policies().create(create_req.clone()).await?;

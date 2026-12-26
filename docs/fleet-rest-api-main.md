@@ -2021,28 +2021,6 @@ None.
     "jira": [],
     "zendesk": []
   },
-  "logging": {
-    "debug": false,
-    "json": false,
-    "result": {
-        "plugin": "filesystem",
-        "config": {
-          "status_log_file": "/var/folders/xh/bxm1d2615tv3vrg4zrxq540h0000gn/T/osquery_status",
-          "result_log_file": "/var/folders/xh/bxm1d2615tv3vrg4zrxq540h0000gn/T/osquery_result",
-          "enable_log_rotation": false,
-          "enable_log_compression": false
-        }
-      },
-    "status": {
-      "plugin": "filesystem",
-      "config": {
-        "status_log_file": "/var/folders/xh/bxm1d2615tv3vrg4zrxq540h0000gn/T/osquery_status",
-        "result_log_file": "/var/folders/xh/bxm1d2615tv3vrg4zrxq540h0000gn/T/osquery_result",
-        "enable_log_rotation": false,
-        "enable_log_compression": false
-      }
-    }
-  },
   "update_interval": {
     "osquery_detail": 3600000000000,
     "osquery_policy": 3600000000000
@@ -2057,6 +2035,37 @@ None.
     "recent_vulnerability_max_age": 2592000000000000
   },
   "max_software_package_size": 10737418240
+}
+```
+
+##### Alternative logging configuration
+
+For a filesystem result destination, replace the `logging` member of the response above with the following member.
+
+```json
+{
+  "logging": {
+    "debug": false,
+    "json": false,
+    "result": {
+      "plugin": "filesystem",
+      "config": {
+        "status_log_file": "/var/folders/xh/bxm1d2615tv3vrg4zrxq540h0000gn/T/osquery_status",
+        "result_log_file": "/var/folders/xh/bxm1d2615tv3vrg4zrxq540h0000gn/T/osquery_result",
+        "enable_log_rotation": false,
+        "enable_log_compression": false
+      }
+    },
+    "status": {
+      "plugin": "filesystem",
+      "config": {
+        "status_log_file": "/var/folders/xh/bxm1d2615tv3vrg4zrxq540h0000gn/T/osquery_status",
+        "result_log_file": "/var/folders/xh/bxm1d2615tv3vrg4zrxq540h0000gn/T/osquery_result",
+        "enable_log_rotation": false,
+        "enable_log_compression": false
+      }
+    }
+  }
 }
 ```
 

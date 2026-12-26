@@ -36,7 +36,7 @@ async fn create_team() -> Result<()> {
     let client: FleetClient = live_client!();
 
     let create_req = CreateFleetRequest {
-        name: format!("Test Team {}", chrono::Utc::now().timestamp()),
+        name: format!("Test Team {}", crate::live::common::fixture_suffix()),
     };
 
     let created = client.fleets().create(create_req.clone()).await;
@@ -72,7 +72,7 @@ async fn read_team() -> Result<()> {
     let client: FleetClient = live_client!();
 
     let create_req = CreateFleetRequest {
-        name: format!("Read Team {}", chrono::Utc::now().timestamp()),
+        name: format!("Read Team {}", crate::live::common::fixture_suffix()),
     };
 
     let created = client.fleets().create(create_req.clone()).await;
@@ -106,7 +106,7 @@ async fn update_team() -> Result<()> {
     let client: FleetClient = live_client!();
 
     let create_req = CreateFleetRequest {
-        name: format!("Update Team {}", chrono::Utc::now().timestamp()),
+        name: format!("Update Team {}", crate::live::common::fixture_suffix()),
     };
 
     let created = client.fleets().create(create_req.clone()).await;
@@ -118,7 +118,10 @@ async fn update_team() -> Result<()> {
     };
 
     let update_req = UpdateFleetRequest {
-        name: Some(format!("Updated Team {}", chrono::Utc::now().timestamp())),
+        name: Some(format!(
+            "Updated Team {}",
+            crate::live::common::fixture_suffix()
+        )),
         ..Default::default()
     };
 
@@ -143,7 +146,7 @@ async fn delete_team() -> Result<()> {
     let client: FleetClient = live_client!();
 
     let create_req = CreateFleetRequest {
-        name: format!("Delete Team {}", chrono::Utc::now().timestamp()),
+        name: format!("Delete Team {}", crate::live::common::fixture_suffix()),
     };
 
     let created = client.fleets().create(create_req.clone()).await;

@@ -49,7 +49,7 @@ impl<'a> IntegrationsEndpoint<'a> {
     pub async fn list_abm_tokens(&self) -> Result<AbmTokenListResponse> {
         let request = self
             .client
-            .request(reqwest::Method::GET, paths::ABM_TOKENS)?;
+            .request(reqwest::Method::GET, self.client.routes.abm_tokens())?;
         crate::http::send_request(request, self.client.retry_policy()).await
     }
 

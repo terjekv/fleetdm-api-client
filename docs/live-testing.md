@@ -27,6 +27,14 @@ successful Premium, configured SSO, SMTP/SES, APNs, ABM/VPP, SCIM, or real-devic
 MDM workflows. Generated raw route coverage is tested offline rather than by
 calling every documented route live.
 
+The fixture manager and authenticated tests select curated routes using
+`build_for_server()`. A Community preview can return an explicit MDM-disabled
+response or an email-configuration error. Tests check the applicable error
+before accepting that outcome.
+
+For the LDAP example, run the [private LDAPS test](ldap-role-sync.md#local-integration-test)
+separately. It needs no Fleet credentials.
+
 ## Prerequisites
 
 - Docker with a running daemon
@@ -129,7 +137,7 @@ scripts/live-compat-matrix.sh
 ```
 
 The matrix defaults to smoke coverage. Set `FLEET_COMPAT_MODE=full` to run all
-tests for each version. The scheduled GitHub Actions workflow uses smoke mode for
+tests for each version. The scheduled GitHub Actions workflow runs the full suite on
 Fleet 4.87 and latest.
 
 ## Secrets and diagnostics
@@ -138,6 +146,10 @@ Credentials are passed through environment variables, not command-line
 arguments. Temporary token and fixture manifests are deleted during cleanup.
 Never commit preview logs, manifests, API tokens, Fleet license keys, or external
 server credentials.
+
+Only the Fleet preview subprocess uses a `022` umask so the updater can
+create its required `0755` directories. The harness retains `077` when writing
+logs and manifests.
 
 The script keeps temporary files private and omits preview logs from failure
 output. If restoring a host fails, cleanup retains the fixture fleet, attempts

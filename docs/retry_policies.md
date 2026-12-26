@@ -32,6 +32,8 @@ Available presets are:
 Custom policies configure the retry count, exponential backoff, delay cap,
 `Retry-After` handling, and jitter. `Retry-After` supports both delta-seconds and
 HTTP-date values. Invalid or past dates fall back to the calculated delay.
+A zero delay allows one immediate retry. Later zero delays use backoff to
+avoid exhausting the retry budget while Fleet still returns HTTP 429.
 
 No retry policy is installed by default.
 

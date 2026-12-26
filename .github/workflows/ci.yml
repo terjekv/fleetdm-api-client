@@ -86,6 +86,14 @@ jobs:
           cargo +stable test --features live-tests --example live-fixture --locked
           cargo +stable test --features tracing --test tracing --locked
 
+      - name: Test the LDAP sync example with an isolated directory
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          echo 'slapd slapd/no_configuration boolean true' | sudo debconf-set-selections
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends slapd
+          scripts/test-ldap-sync.py
+
       - name: Test documentation
         if: runner.os == 'Linux'
         run: cargo +stable test --doc --locked

@@ -217,7 +217,9 @@ impl<'a> ListCommandsBuilder<'a> {
     /// Execute the list query retaining each device's UUID and command status.
     ///
     /// # Errors
-    /// Invalid pagination and command status without a host fail before sending.
+    /// Invalid pagination fails before sending. A host identifier is required
+    /// with a command status filter or when connected to Fleet 5 via
+    /// [`build_for_server`](crate::FleetClientBuilder::build_for_server).
     pub async fn send_detailed(self) -> Result<MdmCommands> {
         self.fetch().await
     }
@@ -235,10 +237,12 @@ impl<'a> ListCommandsBuilder<'a> {
             .host_identifier
             .as_ref()
             .is_some_and(|id| id.trim().is_empty())
-            || (self.command_status.is_some() && self.host_identifier.is_none())
+            || ((self.command_status.is_some()
+                || self.client.routes == crate::paths::Routes::Fleet5)
+                && self.host_identifier.is_none())
         {
             return Err(crate::FleetError::Validation(
-                "command_status requires a nonempty host_identifier".into(),
+                "this command query requires a nonempty host_identifier".into(),
             ));
         }
         crate::models::common::validate_list_options(

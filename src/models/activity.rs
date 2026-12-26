@@ -1,6 +1,6 @@
+use crate::Timestamp;
 use crate::error::Result;
 use crate::models::common::{OrderDirection, PaginationMeta, validate_list_options};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
@@ -33,7 +33,7 @@ pub struct Activity {
     r#type: String,
 
     details: serde_json::Value,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     actor_gravatar: Option<String>,
@@ -64,7 +64,7 @@ impl Activity {
     pub fn details(&self) -> &serde_json::Value {
         &self.details
     }
-    pub fn created_at(&self) -> DateTime<Utc> {
+    pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
     pub fn actor_gravatar(&self) -> Option<&str> {

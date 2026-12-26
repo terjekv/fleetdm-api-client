@@ -309,7 +309,11 @@ if [[ $EXTERNAL -eq 0 ]]; then
   fi
 
   log "Starting Fleet preview"
-  "${preview_cmd[@]}" >"$PREVIEW_LOG" 2>&1 &
+  # Fleet's updater requires 0755 directories. Keep our log and manifests private.
+  (
+    umask 022
+    exec "${preview_cmd[@]}"
+  ) >"$PREVIEW_LOG" 2>&1 &
   PREVIEW_PID=$!
 else
   log "Using external Fleet server at $FLEET_URL"

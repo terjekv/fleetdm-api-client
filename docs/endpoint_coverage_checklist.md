@@ -1,7 +1,7 @@
 # Fleet API Coverage Checklist (Spec vs Client Code)
 
 Last updated: 2026-10-01
-Spec source: https://raw.githubusercontent.com/fleetdm/fleet/main/docs/REST%20API/rest-api.md
+Spec source: https://raw.githubusercontent.com/fleetdm/fleet/main/docs/API/rest-api.md
 Vendored reference: `docs/fleet-rest-api-main.md`
 Code scanned: `src/endpoints/raw_api.rs`
 

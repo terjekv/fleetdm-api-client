@@ -1,6 +1,6 @@
+use crate::Timestamp;
 use crate::error::Result;
 use crate::models::common::{OrderDirection, PaginationMeta, validate_list_options};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
@@ -29,7 +29,7 @@ pub struct Fleet {
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_options: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    created_at: Option<DateTime<Utc>>,
+    created_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     user_count: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,7 +68,7 @@ impl Fleet {
     pub fn agent_options(&self) -> Option<&serde_json::Value> {
         self.agent_options.as_ref()
     }
-    pub fn created_at(&self) -> Option<DateTime<Utc>> {
+    pub fn created_at(&self) -> Option<Timestamp> {
         self.created_at
     }
     pub fn user_count(&self) -> Option<u32> {
@@ -89,7 +89,7 @@ impl Fleet {
 pub struct FleetSecret {
     secret: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    created_at: Option<DateTime<Utc>>,
+    created_at: Option<Timestamp>,
 }
 
 impl std::fmt::Debug for FleetSecret {
@@ -106,7 +106,7 @@ impl FleetSecret {
     pub fn secret(&self) -> &str {
         &self.secret
     }
-    pub fn created_at(&self) -> Option<DateTime<Utc>> {
+    pub fn created_at(&self) -> Option<Timestamp> {
         self.created_at
     }
 }

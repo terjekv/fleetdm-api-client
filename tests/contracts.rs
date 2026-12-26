@@ -1,4 +1,4 @@
-//! Synthetic response fragments for the pinned spec and Fleet 4.96.
+//! Response contracts for the pinned examples and Fleet 4 and 5 previews.
 use fleetdm_api_client::{FleetClient, FleetError, models::*};
 use serde_json::json;
 use wiremock::{
@@ -152,8 +152,8 @@ async fn submission_receipt_does_not_imply_script_completion() {
     assert_eq!(poll.host_timeout(), Some(false));
     assert_eq!(poll.message(), Some("waiting"));
     assert_eq!(
-        poll.created_at_opt().unwrap().to_rfc3339(),
-        "2026-10-10T09:11:12.123+00:00"
+        serde_json::to_value(poll.created_at_opt()).unwrap(),
+        "2026-10-10T09:11:12.123Z"
     );
 }
 
@@ -516,28 +516,140 @@ fn user_flags_distinguish_absence_and_false_with_compact_fleet_roles() {
     assert!(!serde_json::from_value::<User>(body).unwrap().enabled());
 }
 
+const SPEC: &str = include_str!("../docs/fleet-rest-api-main.md");
+
+fn configuration_examples(spec: &str) -> (&str, &str) {
+    let (_, section) = spec.split_once("### Get configuration").unwrap();
+    let (section, _) = section.split_once("### Update configuration").unwrap();
+    let mut examples = section
+        .split("```json")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0.trim());
+    (examples.next().unwrap(), examples.next().unwrap())
+}
+
 #[test]
-fn configuration_supports_both_logging_variants_independently() {
-    // The pinned example specifies two different "logging" entries in one object.
-    for plugin in ["firehose", "filesystem"] {
-        let response: GetConfigResponse = serde_json::from_value(json!({
-            "org_info":{"org_name":"Test","org_logo_url":""},
-            "server_settings":{"server_url":"https://fleet.example.test","live_query_disabled":false},
-            "smtp_settings":{"enable_smtp":false},
-            "logging":{"debug":false,"json":false,"result":{"plugin":plugin,"config":{}},
-                "status":{"plugin":"filesystem","config":null}},
-            "mdm":{"windows_settings":{"custom_settings":[{"path":"example.xml","labels":["windows"]}]}}
-        })).unwrap();
-        assert_eq!(response.logging().unwrap().result().plugin(), plugin);
-        assert_eq!(
-            response
-                .mdm()
-                .unwrap()
-                .windows_settings()
-                .unwrap()
-                .custom_settings()
-                .unwrap(),
-            ["example.xml"]
-        );
+fn configuration_examples_support_both_checkout_line_endings() {
+    for ending in ["\n", "\r\n"] {
+        let source = [
+            "### Get configuration",
+            "```json",
+            "{}",
+            "```",
+            "```json",
+            r#"{"logging":{}}"#,
+            "```",
+            "### Update configuration",
+        ]
+        .join(ending);
+        assert_eq!(configuration_examples(&source), ("{}", r#"{"logging":{}}"#));
     }
+}
+
+#[test]
+fn documented_logging_destinations_decode_in_the_full_configuration() {
+    let (example, alternative) = configuration_examples(SPEC);
+    // Parse the original bytes first. A Value would silently collapse duplicate keys.
+    let response: GetConfigResponse = serde_json::from_str(example).unwrap();
+    let log = response.logging().unwrap();
+    assert_eq!(log.result().plugin(), "firehose");
+    assert_eq!(log.result().config()["region"], "us-east-1");
+    assert_eq!(log.status().plugin(), "filesystem");
+
+    let mut body: serde_json::Value = serde_json::from_str(example).unwrap();
+    let mut replacement: serde_json::Value = serde_json::from_str(alternative).unwrap();
+    body["logging"] = replacement["logging"].take();
+    let response: GetConfigResponse = serde_json::from_value(body).unwrap();
+    let log = response.logging().unwrap();
+    assert_eq!(log.result().plugin(), "filesystem");
+    assert_eq!(log.result().config()["enable_log_rotation"], false);
+}
+
+#[test]
+fn conflicting_logging_settings_are_rejected() {
+    let (example, alternative) = configuration_examples(SPEC);
+    let conflict = format!(
+        "{},{}",
+        example.trim_end_matches('}'),
+        alternative.trim_start_matches('{')
+    );
+    let Err(error) = serde_json::from_str::<GetConfigResponse>(&conflict) else {
+        panic!("accepted conflicting logging settings");
+    };
+    assert!(error.to_string().contains("duplicate field `logging`"));
+}
+
+#[test]
+fn logging_destination_accepts_a_null_config() {
+    let destination: LoggingDestination =
+        serde_json::from_value(json!({"plugin":"filesystem","config":null})).unwrap();
+    assert!(destination.config().is_empty());
+}
+
+#[test]
+fn current_config_fields_work_alone_or_alongside_legacy_keys() {
+    let mut settings = json!({
+        "server_url":"https://fleet.example.test",
+        "live_reporting_disabled":true, "discard_reports_data":false
+    });
+    let mut org = json!({"org_name":"Test", "org_logo_url_dark_mode":"dark", "org_logo_url_light_mode":"light"});
+    for legacy in [false, true] {
+        if legacy {
+            settings["live_query_disabled"] = json!(false);
+            settings["query_reports_disabled"] = json!(true);
+            org["org_logo_url"] = json!("old-dark");
+            org["org_logo_url_light_background"] = json!("old-light");
+        }
+        let server: ServerSettings = serde_json::from_value(settings.clone()).unwrap();
+        assert!(server.live_query_disabled());
+        assert_eq!(server.query_reports_disabled(), Some(false));
+        let info: OrgInfo = serde_json::from_value(org.clone()).unwrap();
+        assert_eq!(info.org_logo_url(), "dark");
+        assert_eq!(info.org_logo_url_light_background(), Some("light"));
+    }
+    assert!(serde_json::from_value::<ServerSettings>(json!({"server_url":""})).is_err());
+}
+
+#[test]
+fn apple_business_tokens_preserve_fleet_assignments_without_double_counting() {
+    let mut token = json!({
+        "id":1, "apple_id":"user@example.test","org_name":"Example",
+        "mdm_server_url":"https://fleet.example.test","renew_date":"", "terms_expired":false,
+        "macos_fleet":{"fleet_id":42,"name":"Devices"}
+    });
+    let mut body = json!({"ab_tokens":[token]});
+    token["macos_team"] = json!({"id":42,"name":"Devices"});
+    body["abm_tokens"] = json!([token]);
+    let response: AbmTokenListResponse = serde_json::from_value(body).unwrap();
+    assert_eq!(response.abm_tokens().len(), 1);
+    assert_eq!(response.abm_tokens()[0].macos_team().unwrap().id(), 42);
+    assert!(serde_json::from_value::<AbmTokenListResponse>(json!({})).is_err());
+}
+
+#[test]
+fn os_versions_accept_both_detailed_and_id_only_vulnerabilities() {
+    let os: OperatingSystemVersion = serde_json::from_value(json!({
+        "os_version_id":42,"os_name":"Test OS","os_version":"1","hosts_count":2,
+        "platform":"linux","vulnerabilities":["CVE-2026-1000", {"cve":"CVE-2026-1001","details_link":"detail"}]
+    })).unwrap();
+    assert_eq!(
+        (os.name(), os.name_only(), os.version()),
+        ("Test OS", "Test OS", "1")
+    );
+    assert_eq!(os.vulnerabilities()[0].cve(), "CVE-2026-1000");
+    assert_eq!(os.vulnerabilities()[0].details_link(), None);
+    assert_eq!(os.vulnerabilities()[1].details_link(), Some("detail"));
+}
+
+#[test]
+fn host_summary_uses_the_thirty_day_count_if_mia_is_absent() {
+    let mut body = json!({
+        "totals_hosts_count":12, "online_count":5, "offline_count":7, "new_count":0,
+        "missing_30_days_count":4
+    });
+    let current: HostSummaryResponse = serde_json::from_value(body.clone()).unwrap();
+    assert_eq!(current.mia_count(), 4);
+    body["mia_count"] = json!(0);
+    let legacy: HostSummaryResponse = serde_json::from_value(body).unwrap();
+    assert_eq!(legacy.mia_count(), 0);
 }

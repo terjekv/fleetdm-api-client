@@ -1,7 +1,7 @@
+use crate::Timestamp;
 use crate::error::Result as FleetResult;
 use crate::models::common::deserialize_null_default;
 use crate::models::common::{OrderDirection, PaginationMeta, validate_list_options};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
@@ -31,8 +31,8 @@ pub struct Script {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     team_id: Option<u64>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl Script {
@@ -45,10 +45,10 @@ impl Script {
     pub fn team_id(&self) -> Option<u64> {
         self.team_id
     }
-    pub fn created_at(&self) -> DateTime<Utc> {
+    pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
-    pub fn updated_at(&self) -> DateTime<Utc> {
+    pub fn updated_at(&self) -> Timestamp {
         self.updated_at
     }
 }
@@ -91,9 +91,9 @@ pub struct ScriptExecutionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    created_at: Option<DateTime<Utc>>,
+    created_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    executed_at: Option<DateTime<Utc>>,
+    executed_at: Option<Timestamp>,
 }
 
 impl ScriptExecutionResult {
@@ -134,14 +134,14 @@ impl ScriptExecutionResult {
         self.runtime
     }
     /// Legacy projection. A receipt without a timestamp returns the Unix epoch.
-    pub fn created_at(&self) -> DateTime<Utc> {
-        self.created_at.unwrap_or(DateTime::UNIX_EPOCH)
+    pub fn created_at(&self) -> Timestamp {
+        self.created_at.unwrap_or(Timestamp::UNIX_EPOCH)
     }
     /// Creation time supplied by the server, normally only available when polling.
-    pub fn created_at_opt(&self) -> Option<DateTime<Utc>> {
+    pub fn created_at_opt(&self) -> Option<Timestamp> {
         self.created_at
     }
-    pub fn executed_at(&self) -> Option<DateTime<Utc>> {
+    pub fn executed_at(&self) -> Option<Timestamp> {
         self.executed_at
     }
 }

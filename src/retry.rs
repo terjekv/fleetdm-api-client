@@ -157,6 +157,15 @@ impl RetryPolicy {
         delay.min(self.max_delay)
     }
 
+    pub(crate) fn retry_delay(&self, attempt: u32, retry_after: Option<&str>) -> Duration {
+        retry_after
+            .and_then(|value| self.parse_retry_after(value))
+            // Fleet rounds sub-second limits down to zero. Honor an immediate
+            // first retry, then back off so a busy loop cannot exhaust the budget.
+            .filter(|delay| attempt == 0 || !delay.is_zero())
+            .unwrap_or_else(|| self.calculate_delay(attempt))
+    }
+
     /// Parse a Retry-After header value and return the delay duration
     ///
     /// Supports both:
@@ -238,6 +247,17 @@ mod tests {
             None
         );
         assert_eq!(policy.parse_retry_after("0"), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn repeated_zero_retry_after_uses_backoff() {
+        let policy = RetryPolicy {
+            use_jitter: false,
+            ..RetryPolicy::conservative()
+        };
+        assert_eq!(policy.retry_delay(0, Some("0")), Duration::ZERO);
+        assert_eq!(policy.retry_delay(1, Some("0")), Duration::from_secs(2));
+        assert_eq!(policy.retry_delay(2, Some("1")), Duration::from_secs(1));
     }
 
     #[test]

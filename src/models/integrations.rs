@@ -141,8 +141,45 @@ impl AbmToken {
 
 /// Response for listing ABM tokens
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(try_from = "TokenLists")]
 pub struct AbmTokenListResponse {
     pub abm_tokens: Vec<AbmToken>,
+}
+
+#[derive(Deserialize)]
+struct TokenLists {
+    ab_tokens: Option<Vec<BusinessToken>>,
+    abm_tokens: Option<Vec<AbmToken>>,
+}
+
+#[derive(Deserialize)]
+struct BusinessToken {
+    #[serde(flatten)]
+    token: AbmToken,
+    macos_fleet: Option<TeamAssignment>,
+    ios_fleet: Option<TeamAssignment>,
+    ipados_fleet: Option<TeamAssignment>,
+}
+
+impl TryFrom<TokenLists> for AbmTokenListResponse {
+    type Error = &'static str;
+    fn try_from(lists: TokenLists) -> Result<Self, Self::Error> {
+        // Some Fleet 4 versions return both arrays for the same tokens.
+        let abm_tokens = match lists.ab_tokens {
+            Some(tokens) => tokens
+                .into_iter()
+                .map(|entry| {
+                    let mut token = entry.token;
+                    token.macos_team = entry.macos_fleet.or(token.macos_team);
+                    token.ios_team = entry.ios_fleet.or(token.ios_team);
+                    token.ipados_team = entry.ipados_fleet.or(token.ipados_team);
+                    token
+                })
+                .collect(),
+            None => lists.abm_tokens.ok_or("missing Apple Business tokens")?,
+        };
+        Ok(Self { abm_tokens })
+    }
 }
 
 impl AbmTokenListResponse {

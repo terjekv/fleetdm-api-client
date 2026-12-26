@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC_URL = "https://raw.githubusercontent.com/fleetdm/fleet/main/docs/REST%20API/rest-api.md"
+SPEC_URL = "https://raw.githubusercontent.com/fleetdm/fleet/main/docs/API/rest-api.md"
 SPEC_PATH = ROOT / "docs" / "fleet-rest-api-main.md"
 RAW_API_PATH = ROOT / "src" / "endpoints" / "raw_api.rs"
 ROUTE_RE = re.compile(r"^`(GET|POST|PATCH|PUT|DELETE) (/api[^` ?&]+)")

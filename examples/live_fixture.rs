@@ -45,7 +45,8 @@ async fn client() -> Result<FleetClient, Box<dyn std::error::Error>> {
         .with_retry_policy(RetryPolicy::aggressive())
         .login(email, password)
         .await?
-        .build())
+        .build_for_server()
+        .await?)
 }
 
 async fn setup(path: &Path, preview: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -58,7 +59,7 @@ async fn setup(path: &Path, preview: bool) -> Result<(), Box<dyn std::error::Err
     let run_id = format!(
         "api-client-{}-{}",
         std::process::id(),
-        chrono::Utc::now().timestamp_millis()
+        fleetdm_api_client::Timestamp::now().as_microsecond()
     );
     let mut fixture = PendingFixture {
         token: client.token().to_string(),
@@ -116,7 +117,7 @@ async fn setup(path: &Path, preview: bool) -> Result<(), Box<dyn std::error::Err
                     team_id: None,
                     platform: None,
                     critical: Some(false),
-                    conditional_access_enabled: Some(false),
+                    conditional_access_enabled: None,
                 })
                 .await?
                 .policy()
@@ -176,7 +177,9 @@ async fn setup(path: &Path, preview: bool) -> Result<(), Box<dyn std::error::Err
     .await;
 
     if let Err(error) = result {
-        cleanup_pending(&client, &fixture).await?;
+        if let Err(cleanup) = cleanup_pending(&client, &fixture).await {
+            return Err(format!("fixture setup failed ({error}), {cleanup}").into());
+        }
         return Err(error);
     }
 
@@ -243,7 +246,8 @@ async fn cleanup(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let client = FleetClient::builder(env::var("FLEET_URL")?)?
         .with_retry_policy(RetryPolicy::aggressive())
         .with_token(&fixture.token)?
-        .build();
+        .build_for_server()
+        .await?;
     cleanup_pending(&client, &fixture).await?;
     println!("cleaned live fixture {}", fixture.run_id);
     Ok(())

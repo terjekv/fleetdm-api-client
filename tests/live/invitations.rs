@@ -19,7 +19,7 @@ async fn list_invitations() -> Result<()> {
 async fn invitation_lifecycle() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let ts = chrono::Utc::now().timestamp();
+    let ts = crate::live::common::fixture_suffix();
     let email = format!("invite-test-{}@example.com", ts);
 
     // Create — requires SMTP/SES to be configured

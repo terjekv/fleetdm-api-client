@@ -59,11 +59,10 @@ access, and prefer the curated typed endpoints where available.
 
 ## Dependency maintenance
 
-The [chrono maintenance advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)
-has no patched release. The public API exposes `chrono::DateTime`. Until a
-breaking release can change that API, library builds disable chrono's default
-features, including its clock. The advisory exception in `deny.toml` applies
-only to this maintenance notice.
+Versions through 0.0.4 depend on chrono, which has an
+[unmaintained crate advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)
+and no patched release. The development version uses Jiff and removes the
+advisory exception. See the [timestamp migration guide](docs/timestamps.md).
 
 ## Release security
 

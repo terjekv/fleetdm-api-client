@@ -36,7 +36,7 @@ before `1.0`.
 - A supported Fleet server and API token, or Fleet login credentials
 
 The managed live suite currently exercises a disposable Fleet preview. A
-scheduled smoke matrix covers Fleet 4.87 and the latest release. Fleet edition,
+scheduled full test matrix covers Fleet 4.87 and the latest release. Fleet edition,
 license, role, and integration configuration can affect endpoint availability.
 
 ## Installation
@@ -51,7 +51,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 For development from an unreleased commit, use a Git dependency or a local path
-dependency instead.
+dependency instead. The development version returns
+[`Timestamp` from Jiff](docs/timestamps.md) in place of chrono timestamps.
+The linked guide covers the breaking change from 0.0.4.
 
 ## Quick start
 
@@ -90,6 +92,25 @@ let client = FleetClient::builder("https://fleet.example.com")
     .unwrap()
     .build();
 ```
+
+## Choosing routes for Fleet 4 and 5
+
+On the development branch, use `build_for_server()` to make one authenticated
+version request and choose the matching routes before sending any mutations.
+
+```rust
+let client = FleetClient::builder("https://fleet.example.com")?
+    .with_token("your-api-token")?
+    .build_for_server()
+    .await?;
+```
+
+This adapts global policy operations, report deletion by ID, host lookup by
+identifier and Apple Business token listing. On Fleet 5, supply a host identifier
+when listing MDM commands and use `reports().delete(id)` for deletion by ID.
+`build()` keeps the existing Fleet 4 paths without a probe. For safety, numeric
+report names require a confirmed Fleet 4 server. The generated raw routes stay
+pinned. See [route selection and limitations](docs/architecture.md#route-selection).
 
 ## Authentication
 

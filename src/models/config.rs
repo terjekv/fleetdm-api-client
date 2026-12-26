@@ -60,7 +60,12 @@ impl Config {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrgInfo {
     org_name: String,
-    org_logo_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    org_logo_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    org_logo_url_dark_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    org_logo_url_light_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     org_logo_url_light_background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,11 +76,17 @@ impl OrgInfo {
     pub fn org_name(&self) -> &str {
         &self.org_name
     }
+    /// Prefer the dark-mode URL when Fleet includes both generations of fields.
     pub fn org_logo_url(&self) -> &str {
-        &self.org_logo_url
+        self.org_logo_url_dark_mode
+            .as_deref()
+            .or(self.org_logo_url.as_deref())
+            .unwrap_or_default()
     }
     pub fn org_logo_url_light_background(&self) -> Option<&str> {
-        self.org_logo_url_light_background.as_deref()
+        self.org_logo_url_light_mode
+            .as_deref()
+            .or(self.org_logo_url_light_background.as_deref())
     }
     pub fn contact_url(&self) -> Option<&str> {
         self.contact_url.as_deref()
@@ -83,6 +94,7 @@ impl OrgInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "ServerSettingsWire")]
 pub struct ServerSettings {
     server_url: String,
     live_query_disabled: bool,
@@ -96,6 +108,39 @@ pub struct ServerSettings {
     scripts_disabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ai_features_disabled: Option<bool>,
+}
+
+// Fleet 4 can send both generations of keys. Serde aliases would reject
+// this as a duplicate. Keep the published serialization format.
+#[derive(Deserialize)]
+struct ServerSettingsWire {
+    server_url: String,
+    live_reporting_disabled: Option<bool>,
+    live_query_disabled: Option<bool>,
+    discard_reports_data: Option<bool>,
+    query_reports_disabled: Option<bool>,
+    enable_analytics: Option<bool>,
+    deferred_save_host: Option<bool>,
+    scripts_disabled: Option<bool>,
+    ai_features_disabled: Option<bool>,
+}
+
+impl TryFrom<ServerSettingsWire> for ServerSettings {
+    type Error = &'static str;
+    fn try_from(wire: ServerSettingsWire) -> Result<Self, Self::Error> {
+        Ok(Self {
+            server_url: wire.server_url,
+            live_query_disabled: wire
+                .live_reporting_disabled
+                .or(wire.live_query_disabled)
+                .ok_or("missing live reporting setting")?,
+            query_reports_disabled: wire.discard_reports_data.or(wire.query_reports_disabled),
+            enable_analytics: wire.enable_analytics,
+            deferred_save_host: wire.deferred_save_host,
+            scripts_disabled: wire.scripts_disabled,
+            ai_features_disabled: wire.ai_features_disabled,
+        })
+    }
 }
 
 impl ServerSettings {
@@ -728,6 +773,8 @@ impl GetConfigResponse {
     pub fn license(&self) -> Option<&License> {
         self.license.as_ref()
     }
+    /// Destinations configured for results and status messages.
+    /// Duplicate `logging` members are rejected when decoding a JSON response.
     pub fn logging(&self) -> Option<&Logging> {
         self.logging.as_ref()
     }

@@ -66,28 +66,16 @@ pub async fn setup_experience_config() -> Result<()> {
 pub async fn setup_experience_update_config() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    // Read current config
+    // Exercise PATCH without changing global MDM authentication settings.
     let before = client.config().get().await?;
-    let before_json = serde_json::to_value(&before)?;
-
-    // Update a safe setting
-    let setup_config = serde_json::json!({
-        "mdm": {
-            "macos_setup": {
-                "enable_end_user_authentication": false
-            }
-        }
-    });
-
-    let updated = client.config().update(&setup_config).await?;
-    let updated_json = serde_json::to_value(updated)?;
-
-    // Org info should be preserved after update
-    assert_eq!(
-        before_json.get("org_info"),
-        updated_json.get("org_info"),
-        "update should not change unrelated config"
-    );
+    let name = before.org_info().org_name();
+    let updated = client
+        .config()
+        .update(&serde_json::json!({
+            "org_info": { "org_name": name }
+        }))
+        .await?;
+    assert_eq!(updated.org_info().org_name(), name);
 
     Ok(())
 }

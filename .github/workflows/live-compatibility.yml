@@ -27,5 +27,5 @@ jobs:
       - name: Run deterministic live compatibility suite
         env:
           FLEET_COMPAT_VERSIONS: ${{ matrix.fleet-version }}
-          FLEET_COMPAT_MODE: smoke
+          FLEET_COMPAT_MODE: full
         run: scripts/live-compat-matrix.sh

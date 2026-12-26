@@ -263,6 +263,18 @@ pub use client::{Authenticated, FleetClient, FleetClientBuilder, Unauthenticated
 pub use error::{FleetError, Result};
 pub use retry::RetryPolicy;
 
+/// UTC instant used by Fleet models, re-exported from `jiff`.
+///
+/// ```
+/// use fleetdm_api_client::Timestamp;
+///
+/// let timestamp: Timestamp = "2026-01-01T01:00:00+01:00".parse()?;
+/// assert_eq!(timestamp.to_string(), "2026-01-01T00:00:00Z");
+/// assert_eq!(timestamp.as_second(), 1_767_225_600);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub use jiff::Timestamp;
+
 #[cfg(test)]
 mod tests {
     use super::*;

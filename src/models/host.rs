@@ -1,6 +1,6 @@
+use crate::Timestamp;
 use crate::error::Result;
 use crate::models::common::{OrderDirection, PaginationMeta, validate_list_options};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use strum::{Display, EnumString};
@@ -188,14 +188,14 @@ pub struct Host {
     #[serde(skip_serializing_if = "Option::is_none")]
     fleet_desktop_version: Option<String>,
 
-    seen_time: DateTime<Utc>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    seen_time: Timestamp,
+    created_at: Timestamp,
+    updated_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
-    detail_updated_at: Option<DateTime<Utc>>,
+    detail_updated_at: Option<Timestamp>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    last_enrolled_at: Option<DateTime<Utc>>,
+    last_enrolled_at: Option<Timestamp>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     team_id: Option<u64>,
@@ -215,9 +215,9 @@ pub struct Host {
     #[serde(skip_serializing_if = "Option::is_none")]
     policies: Option<Vec<HostPolicy>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    policy_updated_at: Option<DateTime<Utc>>,
+    policy_updated_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    label_updated_at: Option<DateTime<Utc>>,
+    label_updated_at: Option<Timestamp>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     issues: Option<HostIssues>,
@@ -334,22 +334,22 @@ impl Host {
     pub fn fleet_desktop_version(&self) -> Option<&str> {
         self.fleet_desktop_version.as_deref()
     }
-    pub fn seen_time(&self) -> DateTime<Utc> {
+    pub fn seen_time(&self) -> Timestamp {
         self.seen_time
     }
-    pub fn created_at(&self) -> DateTime<Utc> {
+    pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
-    pub fn updated_at(&self) -> DateTime<Utc> {
+    pub fn updated_at(&self) -> Timestamp {
         self.updated_at
     }
     /// Last time Fleet refreshed host details, independently of `seen_time`.
     ///
     /// Reading the API does not refresh this timestamp or the cached device facts.
-    pub fn detail_updated_at(&self) -> Option<DateTime<Utc>> {
+    pub fn detail_updated_at(&self) -> Option<Timestamp> {
         self.detail_updated_at
     }
-    pub fn last_enrolled_at(&self) -> Option<DateTime<Utc>> {
+    pub fn last_enrolled_at(&self) -> Option<Timestamp> {
         self.last_enrolled_at
     }
     pub fn team_id(&self) -> Option<u64> {
@@ -375,11 +375,11 @@ impl Host {
         self.policies.as_deref()
     }
     /// Last time Fleet refreshed this host's policy results.
-    pub fn policy_updated_at(&self) -> Option<DateTime<Utc>> {
+    pub fn policy_updated_at(&self) -> Option<Timestamp> {
         self.policy_updated_at
     }
     /// Last time Fleet refreshed this host's label membership.
-    pub fn label_updated_at(&self) -> Option<DateTime<Utc>> {
+    pub fn label_updated_at(&self) -> Option<Timestamp> {
         self.label_updated_at
     }
     pub fn issues(&self) -> Option<&HostIssues> {
@@ -688,7 +688,8 @@ pub struct HostSummaryResponse {
     totals_hosts_count: u64,
     online_count: u64,
     offline_count: u64,
-    mia_count: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mia_count: Option<u64>,
     missing_30_days_count: u64,
     new_count: u64,
     #[serde(default)]
@@ -711,7 +712,7 @@ impl HostSummaryResponse {
         self.offline_count
     }
     pub fn mia_count(&self) -> u64 {
-        self.mia_count
+        self.mia_count.unwrap_or(self.missing_30_days_count)
     }
     pub fn missing_30_days_count(&self) -> u64 {
         self.missing_30_days_count

@@ -11,7 +11,7 @@ use fleetdm_api_client::models::policy::{CreatePolicyRequest, UpdatePolicyReques
 async fn team_policy_lifecycle() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let ts = chrono::Utc::now().timestamp();
+    let ts = crate::live::common::fixture_suffix();
 
     // Create a team first (requires premium)
     let team_req = CreateFleetRequest {
@@ -33,7 +33,7 @@ async fn team_policy_lifecycle() -> Result<()> {
         team_id: None, // team_id is in the URL path, not the body
         platform: Some("darwin".to_string()),
         critical: Some(false),
-        conditional_access_enabled: Some(false),
+        conditional_access_enabled: None,
     };
     let created = client.policies().create_team(team_id, policy_req).await?;
     let policy_id = created.policy().id();
@@ -95,7 +95,7 @@ async fn team_policy_lifecycle() -> Result<()> {
 async fn team_policy_list_with_merge_inherited() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let ts = chrono::Utc::now().timestamp();
+    let ts = crate::live::common::fixture_suffix();
 
     // Create a team
     let team = match client

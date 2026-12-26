@@ -7,7 +7,7 @@ use fleetdm_api_client::error::FleetError;
 use fleetdm_api_client::models::FileUpload;
 use fleetdm_api_client::models::os_settings::*;
 
-use crate::live::common::is_optional_feature_error;
+use crate::live::common::is_mdm_unavailable;
 
 #[tokio::test]
 async fn list_configuration_profiles() -> Result<()> {
@@ -32,7 +32,7 @@ async fn list_configuration_profiles() -> Result<()> {
                 );
             }
         }
-        Err(error) if is_optional_feature_error(&error) => {}
+        Err(error) if is_mdm_unavailable(&error) => {}
         Err(error) => return Err(error),
     }
 
@@ -50,7 +50,7 @@ async fn get_disk_encryption_settings() -> Result<()> {
             let _ = settings.verified().macos();
             let _ = settings.failed().windows();
         }
-        Err(error) if is_optional_feature_error(&error) => {}
+        Err(error) if is_mdm_unavailable(&error) => {}
         Err(error) => return Err(error),
     }
 
@@ -68,7 +68,7 @@ async fn profiles_summary() -> Result<()> {
             let _ = summary.verified();
             let _ = summary.failed();
         }
-        Err(error) if is_optional_feature_error(&error) => {}
+        Err(error) if is_mdm_unavailable(&error) => {}
         Err(error) => return Err(error),
     }
 
@@ -106,7 +106,7 @@ async fn configuration_profile_detail_and_status() -> Result<()> {
 
     let list = match client.os_settings().list_profiles(None).await {
         Ok(list) => list,
-        Err(error) if is_optional_feature_error(&error) => return Ok(()),
+        Err(error) if is_mdm_unavailable(&error) => return Ok(()),
         Err(error) => return Err(error),
     };
 

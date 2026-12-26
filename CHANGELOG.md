@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- All typed UTC getters now return Jiff's `Timestamp`, re-exported by this
+  crate, in place of `chrono::DateTime<Utc>`. Removed chrono and its RustSec
+  advisory exception. See the [migration guide](docs/timestamps.md).
+- Numeric report names now require `build_for_server().await` to confirm a
+  Fleet 4 server. Fleet 5 treats the same path as a deletion by ID.
+
+### Added
+
+- Added `build_for_server()` for version-aware global policy routes, host
+  lookup, report deletion and Apple Business tokens.
+- Added a private OpenLDAP integration test for the LDAP sync example.
+  The scheduled Fleet compatibility matrix now runs the full test suite.
+
+### Fixed
+
+- Decode Fleet 4 and 5 settings, host summaries, Apple Business assignments
+  and OS versions. Split the conflicting logging examples in the pinned
+  documentation and check both against the complete response.
+- Back off after an immediate retry when Fleet keeps sending `Retry-After: 0`.
+- Allow the preview updater to create its directories while keeping test
+  logs and credentials private. Isolate session tests from password reset
+  requirements and avoid changing global MDM authentication settings.
+
 ## [0.0.4] - 2026-12-26
 
 ### Added

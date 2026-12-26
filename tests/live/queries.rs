@@ -26,7 +26,7 @@ async fn list_reports_smoke() -> Result<()> {
 async fn report_lifecycle() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let ts = chrono::Utc::now().timestamp();
+    let ts = crate::live::common::fixture_suffix();
     let name = format!("Test Report {}", ts);
 
     let created = client
@@ -93,7 +93,7 @@ async fn report_lifecycle() -> Result<()> {
 async fn report_batch_delete() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let ts = chrono::Utc::now().timestamp();
+    let ts = crate::live::common::fixture_suffix();
 
     let report_1 = client
         .reports()
@@ -141,7 +141,7 @@ async fn report_batch_delete() -> Result<()> {
 async fn report_data() -> Result<()> {
     let client: FleetClient = live_client!();
 
-    let ts = chrono::Utc::now().timestamp();
+    let ts = crate::live::common::fixture_suffix();
     let created = client
         .reports()
         .create(CreateReportRequest {

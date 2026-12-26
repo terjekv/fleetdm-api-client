@@ -272,7 +272,25 @@ fn authorization_header(token: &str) -> Result<header::HeaderValue> {
 impl FleetClientBuilder<Authenticated> {
     /// Build the FleetClient (only available after authentication)
     pub fn build(self) -> FleetClient {
-        FleetClient(Arc::new(self))
+        FleetClient {
+            inner: Arc::new(self),
+            routes: crate::paths::Routes::Pinned,
+        }
+    }
+
+    /// Select curated routes with an authenticated version request. Routes
+    /// for global policies, report deletion, host lookup and Apple Business
+    /// tokens changed in Fleet 5. Raw methods always use their documented paths.
+    /// Use [`Self::build`] to keep the pinned Fleet 4 routes without a probe.
+    ///
+    /// # Errors
+    /// Returns the version request error or [`FleetError::Config`] if the
+    /// server does not identify a supported major version.
+    pub async fn build_for_server(self) -> Result<FleetClient> {
+        let mut client = self.build();
+        let info = client.version().get().await?;
+        client.routes = crate::paths::Routes::for_version(info.version())?;
+        Ok(client)
     }
 }
 
@@ -281,7 +299,10 @@ impl FleetClientBuilder<Authenticated> {
 /// This client can only be created through the typestate builder pattern,
 /// ensuring authentication happens before any API calls.
 #[derive(Clone)]
-pub struct FleetClient(Arc<FleetClientBuilder<Authenticated>>);
+pub struct FleetClient {
+    inner: Arc<FleetClientBuilder<Authenticated>>,
+    pub(crate) routes: crate::paths::Routes,
+}
 
 impl FleetClient {
     /// Create a new builder for constructing a FleetClient
@@ -441,20 +462,20 @@ impl FleetClient {
         method: reqwest::Method,
         path: &str,
     ) -> Result<reqwest::RequestBuilder> {
-        Ok(self
-            .0
-            .request(method, path)?
-            .header(header::AUTHORIZATION, self.0.state.authorization.clone()))
+        Ok(self.inner.request(method, path)?.header(
+            header::AUTHORIZATION,
+            self.inner.state.authorization.clone(),
+        ))
     }
 
     /// Get the configured retry policy, if any
     pub(crate) fn retry_policy(&self) -> Option<&RetryPolicy> {
-        self.0.retry_policy.as_ref()
+        self.inner.retry_policy.as_ref()
     }
 
     /// Get the authentication token used by this client
     pub fn token(&self) -> &str {
-        &self.0.state.token
+        &self.inner.state.token
     }
 }
 

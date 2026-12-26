@@ -17,6 +17,67 @@ pub const SSO_CALLBACK: &str = "/api/v1/fleet/sso/callback";
 // Version path
 pub const VERSION: &str = "/api/v1/fleet/version";
 
+/// Select before dispatch. Using the Fleet 5 delete route on Fleet 4 could
+/// delete an unrelated report whose name happens to be the numeric ID.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Routes {
+    // No probe. Keep legacy paths but reject ambiguous numeric report names.
+    Pinned,
+    Fleet4,
+    Fleet5,
+}
+
+impl Routes {
+    pub fn for_version(version: &str) -> crate::Result<Self> {
+        let version = version.strip_prefix('v').unwrap_or(version);
+        let mut parts = version.split('.');
+        let major = parts.next();
+        let minor = parts.next().and_then(|part| part.parse::<u32>().ok());
+        match (major, minor) {
+            (Some("4"), Some(_)) => Ok(Self::Fleet4),
+            (Some("5"), Some(_)) => Ok(Self::Fleet5),
+            _ => Err(crate::FleetError::Config("expected Fleet 4 or 5".into())),
+        }
+    }
+
+    pub fn policies(self) -> &'static str {
+        match self {
+            Self::Pinned | Self::Fleet4 => "/api/v1/fleet/global/policies",
+            Self::Fleet5 => "/api/v1/fleet/policies",
+        }
+    }
+
+    pub fn policy(self, id: u64) -> String {
+        format!("{}/{id}", self.policies())
+    }
+
+    pub fn delete_policies(self) -> String {
+        format!("{}/delete", self.policies())
+    }
+
+    pub fn report_delete(self, id: u64) -> String {
+        match self {
+            Self::Pinned | Self::Fleet4 => format!("{REPORTS}/id/{id}"),
+            Self::Fleet5 => report(id),
+        }
+    }
+
+    pub fn host_identifier(self, identifier: &str) -> crate::Result<String> {
+        let segment = crate::http::encode_path_segment(identifier)?;
+        Ok(match self {
+            Self::Pinned | Self::Fleet4 => format!("{HOSTS}/identifier/{segment}"),
+            Self::Fleet5 => format!("{HOSTS}/{segment}"),
+        })
+    }
+
+    pub fn abm_tokens(self) -> &'static str {
+        match self {
+            Self::Pinned | Self::Fleet4 => "/api/v1/fleet/abm_tokens",
+            Self::Fleet5 => "/api/v1/fleet/ab_tokens",
+        }
+    }
+}
+
 // Host paths
 pub const HOSTS: &str = "/api/v1/fleet/hosts";
 pub const HOSTS_COUNT: &str = "/api/v1/fleet/hosts/count";
@@ -26,14 +87,6 @@ pub const HOST_SUMMARY: &str = "/api/v1/fleet/host_summary";
 
 pub fn host(id: u64) -> String {
     format!("{}/{}", HOSTS, id)
-}
-
-pub fn host_identifier(identifier: &str) -> crate::Result<String> {
-    Ok(format!(
-        "{}/identifier/{}",
-        HOSTS,
-        crate::http::encode_path_segment(identifier)?
-    ))
 }
 
 pub fn host_refetch(id: u64) -> String {
@@ -77,13 +130,6 @@ pub fn query_run(id: u64) -> String {
 
 pub fn query_report(id: u64) -> String {
     format!("{}/{}/report", QUERIES, id)
-}
-
-// Policy paths
-pub const POLICIES: &str = "/api/v1/fleet/global/policies";
-
-pub fn policy(id: u64) -> String {
-    format!("{}/{}", POLICIES, id)
 }
 
 // Software paths
@@ -182,10 +228,6 @@ pub fn report_name(name: &str) -> crate::Result<String> {
         REPORTS,
         crate::http::encode_path_segment(name)?
     ))
-}
-
-pub fn report_delete(id: u64) -> String {
-    format!("{}/id/{}", REPORTS, id)
 }
 
 pub fn report_run(id: u64) -> String {
@@ -376,7 +418,6 @@ pub fn setup_experience_eula(token: &str) -> crate::Result<String> {
 
 // Integration paths
 pub const APNS: &str = "/api/v1/fleet/apns";
-pub const ABM_TOKENS: &str = "/api/v1/fleet/abm_tokens";
 pub const VPP_TOKENS: &str = "/api/v1/fleet/vpp_tokens";
 pub const SCIM_DETAILS: &str = "/api/v1/fleet/scim/details";
 pub const ANDROID_ENTERPRISE: &str = "/api/v1/fleet/android_enterprise";
@@ -396,7 +437,10 @@ mod tests {
     fn test_report_paths() {
         assert_eq!(REPORTS, "/api/v1/fleet/reports");
         assert_eq!(report(789), "/api/v1/fleet/reports/789");
-        assert_eq!(report_delete(789), "/api/v1/fleet/reports/id/789");
+        assert_eq!(
+            Routes::Fleet4.report_delete(789),
+            "/api/v1/fleet/reports/id/789"
+        );
         assert_eq!(report_run(123), "/api/v1/fleet/reports/123/run");
         assert_eq!(report_data(123), "/api/v1/fleet/reports/123/report");
     }

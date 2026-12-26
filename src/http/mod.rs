@@ -326,19 +326,11 @@ where
                     return handle_error_response(response).await;
                 }
 
-                // Calculate delay
                 let retry_after = response
                     .headers()
                     .get("Retry-After")
                     .and_then(|v| v.to_str().ok());
-
-                let delay = if let Some(after) = retry_after {
-                    retry_policy
-                        .parse_retry_after(after)
-                        .unwrap_or_else(|| retry_policy.calculate_delay(attempt))
-                } else {
-                    retry_policy.calculate_delay(attempt)
-                };
+                let delay = retry_policy.retry_delay(attempt, retry_after);
 
                 #[cfg(feature = "tracing")]
                 debug!(
